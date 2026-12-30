@@ -6,6 +6,29 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `SignResult.Files` lists what happened to each file: signed, already signed, already signed
+  but changed since, or failed. Apps built on the engine can now tell "signed by you" from
+  "skipped".
+
+### Fixed
+- **Updates could not be verified on Macs without Xcode or the Command Line Tools.** The
+  updater relied on `xcrun stapler`, which needs them. It now asks Gatekeeper about the disk
+  image. The installed copy still has the old check, so affected users need to install this
+  version by hand once.
+- **PKCS#11 signatures now include the intermediate certificates found on the token.** Without
+  them, a Windows PC that can't download the intermediate may not trust the publisher. CA
+  certificates on the token are also no longer counted as signing certificates.
+- Signing a whole folder no longer fails on the `._name` files macOS writes on network shares.
+- A signed program with extra data after its signature is left alone. It used to be signed
+  again, which discarded the vendor's signature.
+- Each file is read back after signing and left unchanged if the signature isn't readable. A
+  PowerShell script that contains the text `# SIG # Begin signature block` is now refused with
+  an explanation; it used to be reported as signed.
+- Skipping an already-signed file now warns when the file was changed after it was signed.
+- Removing the signature from a PowerShell script restores the original bytes. Accented
+  characters in scripts saved in an older Windows code page used to be damaged.
+
 ## [1.5.2] — 2026-10-27
 
 ### Security

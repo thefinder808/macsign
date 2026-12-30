@@ -17,6 +17,17 @@ internal static class SignEngine
         byte[] digest = format.ComputeDigest(fileBytes);
         byte[] spc = format.BuildSpcIndirectData(digest);
         byte[] pkcs7 = await new AuthenticodeCmsBuilder().BuildAsync(spc, credential, options, ct);
-        return format.Embed(fileBytes, pkcs7);
+        byte[] signed = format.Embed(fileBytes, pkcs7);
+
+        // Read the result back before anyone writes it to disk: the signature must be found
+        // again and must still cover the file. A file that breaks an assumption of the format
+        // code then fails loudly here instead of being reported as signed.
+        if (!format.TryExtractSignature(signed, out var readBack)
+            || !readBack.AsSpan().SequenceEqual(pkcs7)
+            || !format.ComputeDigest(signed).AsSpan().SequenceEqual(digest))
+            throw new InvalidDataException(
+                "the signature could not be read back from the signed file, so the file was left unchanged.");
+
+        return signed;
     }
 }

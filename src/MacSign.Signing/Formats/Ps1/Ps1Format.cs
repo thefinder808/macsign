@@ -36,6 +36,14 @@ internal sealed partial class Ps1Format : ISignatureFormat
     {
         var script = Decode(fileBytes);
 
+        // Verifiers look for this line to find where the signed content ends, so a script that
+        // already contains it (quoted in a string, or left over from a damaged block) can't
+        // carry a readable signature.
+        if (BeginRegex().IsMatch(script.Text))
+            throw new InvalidDataException(
+                $"the script already contains the line \"{Begin}\" without a readable signature. " +
+                "Remove or change that line, then sign it again.");
+
         var sb = new StringBuilder();
         sb.Append("\r\n").Append(Begin).Append("\r\n");
         string b64 = Convert.ToBase64String(pkcs7Der);
@@ -78,15 +86,27 @@ internal sealed partial class Ps1Format : ISignatureFormat
     public bool TryRemoveSignature(byte[] fileBytes, out byte[] unsignedBytes)
     {
         var script = Decode(fileBytes);
-        string stripped = StripSignatureBlock(script.Text);
-        if (stripped.Length == script.Text.Length)
+        // Cut the block out of the original bytes rather than re-encoding the decoded text:
+        // a script in an older Windows code page doesn't survive a round trip through UTF-8.
+        // The markers are ASCII, so reading an 8-bit file as Latin-1 (one char per byte) finds
+        // them at their exact byte positions; UTF-16 is two bytes per char.
+        int bomLength = script.HasBom ? LeadingBomLength(fileBytes) : 0;
+        bool utf16 = script.Encoding is UnicodeEncoding;
+        string text = utf16 ? script.Text : Encoding.Latin1.GetString(fileBytes, bomLength, fileBytes.Length - bomLength);
+        int width = utf16 ? 2 : 1;
+
+        var (contentEnd, trailingStart) = FindBlock(text);
+        if (contentEnd == text.Length)
         {
             unsignedBytes = fileBytes; // no signature block present
             return false;
         }
 
-        byte[] bom = script.HasBom ? LeadingBom(fileBytes) : [];
-        unsignedBytes = [.. bom, .. script.Encoding.GetBytes(stripped)];
+        unsignedBytes =
+        [
+            .. fileBytes[..(bomLength + contentEnd * width)],
+            .. fileBytes[Math.Min(bomLength + trailingStart * width, fileBytes.Length)..],
+        ];
         return true;
     }
 
@@ -100,23 +120,31 @@ internal sealed partial class Ps1Format : ISignatureFormat
     // outside the digest, and the verifier would call a tampered script VALID.
     private static string StripSignatureBlock(string text)
     {
-        var begin = Regex.Match(text, @"\r?\n" + Regex.Escape(Begin));
-        if (!begin.Success)
-            return text; // unsigned
-
-        string content = text[..begin.Index];
-        int endMarker = text.IndexOf(End, begin.Index, StringComparison.Ordinal);
-        if (endMarker < 0)
-            return content; // Begin with no End: malformed block, nothing trustworthy follows
-
-        string trailing = text[(endMarker + End.Length)..];
-        return trailing.Trim().Length == 0 ? content : content + trailing;
+        var (contentEnd, trailingStart) = FindBlock(text);
+        return text[..contentEnd] + text[trailingStart..];
     }
 
-    private static byte[] LeadingBom(byte[] b) =>
-        b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? b[..3]
-        : b.Length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)) ? b[..2]
-        : [];
+    /// <summary>Where the content before the signature block ends, and where content after it
+    /// starts (the end of the text when only whitespace follows). Both are the text's length
+    /// when there is no block.</summary>
+    private static (int ContentEnd, int TrailingStart) FindBlock(string text)
+    {
+        var begin = BeginRegex().Match(text);
+        if (!begin.Success)
+            return (text.Length, text.Length); // unsigned
+
+        int endMarker = text.IndexOf(End, begin.Index, StringComparison.Ordinal);
+        if (endMarker < 0)
+            return (begin.Index, text.Length); // Begin with no End: malformed block, nothing trustworthy follows
+
+        int after = endMarker + End.Length;
+        return (begin.Index, string.IsNullOrWhiteSpace(text[after..]) ? text.Length : after);
+    }
+
+    private static int LeadingBomLength(byte[] b) =>
+        b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? 3
+        : b.Length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)) ? 2
+        : 0;
 
     private readonly record struct Script(string Text, bool HasBom, Encoding Encoding);
 
@@ -130,6 +158,9 @@ internal sealed partial class Ps1Format : ISignatureFormat
             return new(Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3), true, new UTF8Encoding(false));
         return new(Encoding.UTF8.GetString(bytes), false, new UTF8Encoding(false));
     }
+
+    [GeneratedRegex(@"\r?\n# SIG # Begin signature block")]
+    private static partial Regex BeginRegex();
 
     [GeneratedRegex(@"# SIG # Begin signature block\r?\n(?<body>.*?)# SIG # End signature block", RegexOptions.Singleline)]
     private static partial Regex BlockRegex();

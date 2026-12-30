@@ -1,5 +1,30 @@
 namespace MacSign.Signing;
 
+/// <summary>What a signing run did with one file.</summary>
+public enum SignedFileOutcome
+{
+    /// <summary>Signed by this run.</summary>
+    Signed,
+
+    /// <summary>Left alone: it already carried a signature.</summary>
+    AlreadySigned,
+
+    /// <summary>Left alone: it already carried a signature, but one that doesn't match the
+    /// file's contents — it was changed after it was signed, and Windows will reject it.
+    /// Only SHA-256 signatures can be judged; older ones report as AlreadySigned.</summary>
+    AlreadySignedButAltered,
+
+    /// <summary>Signing it failed; the file is unchanged.</summary>
+    Failed,
+}
+
+/// <summary>One file in a signing run.</summary>
+/// <param name="Path">The file's path.</param>
+/// <param name="Outcome">What happened to it.</param>
+/// <param name="Signer">Certificate subject of the signature it carries now, when known.</param>
+/// <param name="Timestamped">True when this run signed it and attached an RFC3161 timestamp.</param>
+public sealed record SignedFile(string Path, SignedFileOutcome Outcome, string? Signer = null, bool Timestamped = false);
+
 /// <summary>Outcome of a signing run.</summary>
 /// <param name="Success">True if every targeted file is now signed (or was already signed).</param>
 /// <param name="Error">A human-readable message when not successful.</param>
@@ -16,6 +41,13 @@ public sealed record SignResult(bool Success, string? Error)
     /// </para>
     /// </summary>
     public string? AuthenticatedAs { get; init; }
+
+    /// <summary>
+    /// What happened to each file the run got to, in order. <see cref="Success"/> alone can't
+    /// tell "signed by you" from "skipped, it already had a signature"; a caller that shows
+    /// the user a result should say which.
+    /// </summary>
+    public IReadOnlyList<SignedFile> Files { get; init; } = [];
 
     public static SignResult Ok() => new(true, null);
     public static SignResult Fail(string error) => new(false, error);
