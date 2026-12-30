@@ -51,4 +51,31 @@ public class Pkcs11Tests
         cms.CheckSignature(verifySignatureOnly: true);
         Assert.Contains("MacSign Test", cms.SignerInfos[0].Certificate!.Subject);
     }
+
+    [Fact]
+    public async Task A_token_with_ca_certificates_signs_and_embeds_the_intermediate()
+    {
+        using var hsm = await SoftHsm.TryProvisionAsync(withCaCerts: true);
+        if (hsm is null)
+            return; // softhsm2 / opensc not installed — skip
+
+        Pkcs11Backend.Register();
+        var dll = FixturePe.CopyToTemp(hsm.Dir);
+        var options = new SigningOptions
+        {
+            CertMode = CertMode.Pkcs11, Pkcs11ModulePath = hsm.ModulePath, Secret = SoftHsm.Pin,
+        };
+
+        // No thumbprint: the CA certificates have no key, so there is only one to choose.
+        var result = await AuthenticodeSigner.TryCreate(options, out _)!.SignAsync(hsm.Dir, dll, options);
+        Assert.True(result.Success, result.Error);
+
+        Assert.True(new PeFormat().TryExtractSignature(await File.ReadAllBytesAsync(dll), out var pkcs7));
+        var cms = new SignedCms();
+        cms.Decode(pkcs7);
+        var subjects = cms.Certificates.Select(c => c.Subject).ToList();
+        Assert.Contains("CN=MacSign Test", subjects);
+        Assert.Contains("CN=MacSign Test Intermediate", subjects);
+        Assert.DoesNotContain("CN=MacSign Test Root", subjects);
+    }
 }

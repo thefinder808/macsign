@@ -19,7 +19,7 @@ internal sealed class SoftHsm : IDisposable
 
     private SoftHsm(string dir, string modulePath) { Dir = dir; ModulePath = modulePath; }
 
-    public static async Task<SoftHsm?> TryProvisionAsync()
+    public static async Task<SoftHsm?> TryProvisionAsync(bool withCaCerts = false)
     {
         string? module = FindModule();
         string? util = Which("softhsm2-util");
@@ -46,7 +46,10 @@ internal sealed class SoftHsm : IDisposable
         var req = new CertificateRequest("CN=MacSign Test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.3") }, true));
         var now = DateTimeOffset.UtcNow;
-        using var cert = req.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(2));
+        using var ca = withCaCerts ? TestCa.Create(now) : null;
+        using var cert = ca is null
+            ? req.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(2))
+            : req.Create(ca.Intermediate, now.AddMinutes(-5), now.AddDays(2), [1, 2, 3, 4]);
 
         var keyPem = Path.Combine(dir, "key.pem");
         File.WriteAllText(keyPem, rsa.ExportPkcs8PrivateKeyPem());
@@ -58,7 +61,44 @@ internal sealed class SoftHsm : IDisposable
         if (await Run(p11tool, ["--module", module, "--login", "--pin", Pin, "--write-object", certDer, "--type", "cert", "--id", "a1b2", "--label", "codesign"]) != 0)
             return null;
 
+        if (ca is not null)
+        {
+            // CA certificates sit on real tokens without a private key of their own.
+            foreach (var (caCert, id) in new[] { (ca.Intermediate, "c3c3"), (ca.Root, "d4d4") })
+            {
+                var der = Path.Combine(dir, id + ".cer");
+                File.WriteAllBytes(der, caCert.Export(X509ContentType.Cert));
+                if (await Run(p11tool, ["--module", module, "--login", "--pin", Pin, "--write-object", der, "--type", "cert", "--id", id, "--label", id]) != 0)
+                    return null;
+            }
+        }
+
         return new SoftHsm(dir, module);
+    }
+
+    /// <summary>A throwaway root + intermediate CA.</summary>
+    private sealed class TestCa : IDisposable
+    {
+        public required X509Certificate2 Root { get; init; }
+        public required X509Certificate2 Intermediate { get; init; }
+
+        public static TestCa Create(DateTimeOffset now)
+        {
+            static CertificateRequest Request(string name, RSA key)
+            {
+                var r = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                r.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+                return r;
+            }
+            using var rootKey = RSA.Create(2048);
+            using var interKey = RSA.Create(2048);
+            var root = Request("CN=MacSign Test Root", rootKey).CreateSelfSigned(now.AddDays(-1), now.AddDays(4));
+            using var inter = Request("CN=MacSign Test Intermediate", interKey)
+                .Create(root, now.AddHours(-1), now.AddDays(3), [9, 9, 9]);
+            return new TestCa { Root = root, Intermediate = inter.CopyWithPrivateKey(interKey) };
+        }
+
+        public void Dispose() { Root.Dispose(); Intermediate.Dispose(); }
     }
 
     private static string? FindModule()
