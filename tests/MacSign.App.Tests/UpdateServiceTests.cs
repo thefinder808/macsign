@@ -113,15 +113,13 @@ public class UpdateServiceTests
         return dmg;
     }
 
-    /// <summary>Simulates a real MacSign release: the .dmg CONTAINER is notarized +
-    /// stapled but is NOT codesigned, while the .app INSIDE is Developer-ID signed +
-    /// notarized. Routes by the target path's suffix (.dmg vs .app) so the trust gate
-    /// is exercised against the inner app, not the container. This is the exact shape
-    /// the old container-only VerifyAsync wrongly rejected.</summary>
+    /// <summary>Simulates a real MacSign release on a Mac WITHOUT Apple's developer tools:
+    /// the .dmg is signed + notarized, the .app inside is Developer-ID signed + notarized,
+    /// and xcrun fails whatever it is asked. Routes by the target path's suffix.</summary>
     private const string GoodVersion = "9.9.9";
 
     private static FakeRunner ReleaseShapeRunner(string? innerTeam = UpdateService.ExpectedTeamId,
-        bool innerVerifyOk = true, bool innerSpctlOk = true, bool dmgStapleOk = true,
+        bool innerVerifyOk = true, bool innerSpctlOk = true, bool dmgAccepted = true,
         string? innerBundleId = UpdateService.ExpectedBundleId, string innerExe = "MacSign",
         string plistVersion = GoodVersion, string[]? appDirNames = null)
     {
@@ -154,19 +152,19 @@ public class UpdateServiceTests
             if (file.EndsWith("codesign") && a.Contains("--verify"))
                 return onApp ? new ProcessResult(innerVerifyOk ? 0 : 1, "", "", false)
                              : new ProcessResult(1, "", "code object is not signed at all", false);
-            // The ticket lives on the .dmg, not the inner .app.
-            if (file.EndsWith("xcrun") && a.Contains("stapler"))
-                return onDmg ? new ProcessResult(dmgStapleOk ? 0 : 1, "", "", false)
-                             : new ProcessResult(1, "", "does not have a ticket stapled", false);
+            if (file.EndsWith("xcrun"))
+                return new ProcessResult(1, "", "xcrun: error: invalid active developer path", false);
             if (file.EndsWith("spctl"))
                 return onApp ? new ProcessResult(innerSpctlOk ? 0 : 1, "", "", false)
+                     : onDmg && a.Contains("open") && a.Contains("context:primary-signature")
+                             ? new ProcessResult(dmgAccepted ? 0 : 1, "", "", false)
                              : new ProcessResult(1, "", "no usable signature", false);
             return new ProcessResult(0, "", "", false); // detach, etc.
         }};
     }
 
     [Fact]
-    public async Task VerifyAsync_acceptsRealReleaseShape_unsignedDmg_signedNotarizedInnerApp()
+    public async Task VerifyAsync_accepts_a_real_release_without_developer_tools()
         => Assert.True(await SvcWith(ReleaseShapeRunner()).VerifyAsync(MakeDmg(), GoodVersion, default));
 
     [Theory]
@@ -174,9 +172,9 @@ public class UpdateServiceTests
     [InlineData(null,         true,  true,  true)]   // inner app has no TeamIdentifier line
     [InlineData(UpdateService.ExpectedTeamId, false, true,  true)]   // inner app integrity fails
     [InlineData(UpdateService.ExpectedTeamId, true,  false, true)]   // inner app not notarized (Gatekeeper rejects)
-    [InlineData(UpdateService.ExpectedTeamId, true,  true,  false)]  // the .dmg itself isn't stapled
-    public async Task VerifyAsync_refuses_whenInnerAppOrDmgFails(string? team, bool v, bool sp, bool dmgStaple)
-        => Assert.False(await SvcWith(ReleaseShapeRunner(team, v, sp, dmgStaple)).VerifyAsync(MakeDmg(), GoodVersion, default));
+    [InlineData(UpdateService.ExpectedTeamId, true,  true,  false)]  // the .dmg itself isn't accepted
+    public async Task VerifyAsync_refuses_whenInnerAppOrDmgFails(string? team, bool v, bool sp, bool dmgOk)
+        => Assert.False(await SvcWith(ReleaseShapeRunner(team, v, sp, dmgOk)).VerifyAsync(MakeDmg(), GoodVersion, default));
 
     [Fact]
     public async Task VerifyAsync_refuses_whenInnerBundleIdIsWrong()
