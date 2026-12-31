@@ -131,8 +131,10 @@ jobs:
             rmdir "$mnt" 2>/dev/null || true
             [ "$ok" = 1 ] || { echo "::error::$dmg failed verification"; exit 1; }
             # The updater's own code must accept what we ship, or nobody could update to it.
+            # --no-build: publishing rewrote the lock files for one architecture, so a restore
+            # here would fail. The Test step already built this project.
             MACSIGN_TEST_DMG="$PWD/$dmg" MACSIGN_TEST_DMG_VERSION="$VERSION" \
-              dotnet test tests/MacSign.App.Tests -c Release --filter VerifyAsync_accepts_a_genuine_release \
+              dotnet test tests/MacSign.App.Tests -c Release --no-build --filter VerifyAsync_accepts_a_genuine_release \
               || { echo "::error::the updater rejects $dmg"; exit 1; }
           done
           echo "All release DMGs are Developer-ID signed (Q6LRJQSA42) + notarized."
