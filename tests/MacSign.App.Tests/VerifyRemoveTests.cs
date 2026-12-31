@@ -68,6 +68,14 @@ public class VerifyRemoveViewModelTests
     }
 
     [Fact]
+    public async Task CanRemove_true_when_the_signature_cannot_be_checked()
+    {
+        var vm = Vm(new FakeEngine { NextReport = VerifyReport.Failed("not Unicode") with { IsSigned = true } });
+        await vm.VerifyPathAsync("/tmp/foo.ps1");
+        Assert.True(vm.CanRemove);
+    }
+
+    [Fact]
     public async Task CanRemove_false_for_mac_artifact()
     {
         var app = Path.Combine(Path.GetTempPath(), "macsign-rmtest-" + Guid.NewGuid().ToString("N"), "Demo.app");

@@ -103,6 +103,8 @@ jobs:
       # exactly what the in-app updater would. Any failure ⇒ the job fails and nothing
       # uploads. All paths come from our own build output (dist/*.dmg) — no external input.
       - name: Verify signed + notarized DMGs before upload
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -128,6 +130,10 @@ jobs:
             hdiutil detach "$mnt" >/dev/null 2>&1 || true
             rmdir "$mnt" 2>/dev/null || true
             [ "$ok" = 1 ] || { echo "::error::$dmg failed verification"; exit 1; }
+            # The updater's own code must accept what we ship, or nobody could update to it.
+            MACSIGN_TEST_DMG="$PWD/$dmg" MACSIGN_TEST_DMG_VERSION="$VERSION" \
+              dotnet test tests/MacSign.App.Tests -c Release --filter VerifyAsync_accepts_a_genuine_release \
+              || { echo "::error::the updater rejects $dmg"; exit 1; }
           done
           echo "All release DMGs are Developer-ID signed (Q6LRJQSA42) + notarized."
 

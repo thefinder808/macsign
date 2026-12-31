@@ -76,18 +76,30 @@ internal sealed class Pkcs11CredentialSigner : ICredentialSigner
     internal static IEnumerable<X509Certificate2> IntermediatesFor(
         X509Certificate2 leaf, IReadOnlyList<X509Certificate2> available)
     {
-        var current = leaf;
         var used = new HashSet<string> { leaf.Thumbprint };
-        while (available.FirstOrDefault(c =>
-                   c.SubjectName.RawData.AsSpan().SequenceEqual(current.IssuerName.RawData)
-                   && !c.SubjectName.RawData.AsSpan().SequenceEqual(c.IssuerName.RawData)
-                   && !used.Contains(c.Thumbprint)) is { } issuer)
+        var pending = new Queue<X509Certificate2>([leaf]);
+        while (pending.TryDequeue(out var current))
         {
-            used.Add(issuer.Thumbprint);
-            yield return issuer;
-            current = issuer;
+            var issuers = available.Where(c =>
+                c.SubjectName.RawData.AsSpan().SequenceEqual(current.IssuerName.RawData)
+                && !c.SubjectName.RawData.AsSpan().SequenceEqual(c.IssuerName.RawData)).ToList();
+
+            // A renewed CA keeps its name but gets a new key. The key identifiers say which one
+            // issued this certificate; without them, embed every match and let Windows choose.
+            var exact = issuers.Where(c => KeyIdsMatch(current, c)).ToList();
+            foreach (var issuer in exact.Count > 0 ? exact : issuers)
+                if (used.Add(issuer.Thumbprint))
+                {
+                    yield return issuer;
+                    pending.Enqueue(issuer);
+                }
         }
     }
+
+    private static bool KeyIdsMatch(X509Certificate2 issued, X509Certificate2 issuer) =>
+        issued.Extensions.OfType<X509AuthorityKeyIdentifierExtension>().FirstOrDefault()?.KeyIdentifier is { } wanted
+        && issuer.Extensions.OfType<X509SubjectKeyIdentifierExtension>().FirstOrDefault() is { } own
+        && wanted.Span.SequenceEqual(own.SubjectKeyIdentifierBytes.Span);
 
     public void Dispose()
     {

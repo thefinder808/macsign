@@ -333,6 +333,14 @@
         <Setter Property="FontSize" Value="11.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Border.pill.warn">
+        <Setter Property="Background" Value="{DynamicResource WarnSoft}" />
+    </Style>
+    <Style Selector="Border.pill.warn TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <Style Selector="Border.pill.accent">
         <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
     </Style>

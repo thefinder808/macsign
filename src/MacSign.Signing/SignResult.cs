@@ -14,6 +14,10 @@ public enum SignedFileOutcome
     /// Only SHA-256 signatures can be judged; older ones report as AlreadySigned.</summary>
     AlreadySignedButAltered,
 
+    /// <summary>Left alone: it already carried a signature, but whether that signature still
+    /// matches can't be checked, for example on a script that isn't saved as Unicode.</summary>
+    AlreadySignedButUnverifiable,
+
     /// <summary>Signing it failed; the file is unchanged.</summary>
     Failed,
 }
@@ -26,7 +30,10 @@ public enum SignedFileOutcome
 public sealed record SignedFile(string Path, SignedFileOutcome Outcome, string? Signer = null, bool Timestamped = false);
 
 /// <summary>Outcome of a signing run.</summary>
-/// <param name="Success">True if every targeted file is now signed (or was already signed).</param>
+/// <param name="Success">True if every targeted file is now signed (or was already signed). A
+/// folder run can succeed and still contain <see cref="SignedFileOutcome.AlreadySignedButAltered"/>
+/// or <see cref="SignedFileOutcome.AlreadySignedButUnverifiable"/> files; a single file in one of
+/// those states fails.</param>
 /// <param name="Error">A human-readable message when not successful.</param>
 public sealed record SignResult(bool Success, string? Error)
 {

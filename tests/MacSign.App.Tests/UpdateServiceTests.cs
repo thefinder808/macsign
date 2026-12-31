@@ -120,6 +120,7 @@ public class UpdateServiceTests
 
     private static FakeRunner ReleaseShapeRunner(string? innerTeam = UpdateService.ExpectedTeamId,
         bool innerVerifyOk = true, bool innerSpctlOk = true, bool dmgAccepted = true,
+        bool appMeetsRequirement = true, bool dmgMeetsRequirement = true,
         string? innerBundleId = UpdateService.ExpectedBundleId, string innerExe = "MacSign",
         string plistVersion = GoodVersion, string[]? appDirNames = null)
     {
@@ -149,6 +150,8 @@ public class UpdateServiceTests
             if (file.EndsWith("codesign") && a.Contains("-d"))
                 return onApp ? new ProcessResult(0, "", appInfo, false)
                              : new ProcessResult(1, "", "code object is not signed at all", false);
+            if (file.EndsWith("codesign") && a.Contains(UpdateService.ReleaseRequirement))
+                return new ProcessResult((onApp ? appMeetsRequirement : onDmg && dmgMeetsRequirement) ? 0 : 3, "", "", false);
             if (file.EndsWith("codesign") && a.Contains("--verify"))
                 return onApp ? new ProcessResult(innerVerifyOk ? 0 : 1, "", "", false)
                              : new ProcessResult(1, "", "code object is not signed at all", false);
@@ -165,7 +168,31 @@ public class UpdateServiceTests
 
     [Fact]
     public async Task VerifyAsync_accepts_a_real_release_without_developer_tools()
-        => Assert.True(await SvcWith(ReleaseShapeRunner()).VerifyAsync(MakeDmg(), GoodVersion, default));
+    {
+        var f = ReleaseShapeRunner();
+        Assert.True(await SvcWith(f).VerifyAsync(MakeDmg(), GoodVersion, default));
+        // Not even to ignore its answer: xcrun asks the user to install the developer tools.
+        Assert.DoesNotContain(f.Calls, c => c.File.EndsWith("xcrun"));
+    }
+
+    // With Gatekeeper turned off, spctl accepts anything; codesign's requirement still decides.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task VerifyAsync_refuses_whenTheRequirementFails_evenIfGatekeeperAccepts(bool app, bool dmg)
+        => Assert.False(await SvcWith(ReleaseShapeRunner(appMeetsRequirement: app, dmgMeetsRequirement: dmg))
+            .VerifyAsync(MakeDmg(), GoodVersion, default));
+
+    /// <summary>The real tools against a real release: set MACSIGN_TEST_DMG and
+    /// MACSIGN_TEST_DMG_VERSION. The release workflow does this for every image it builds.</summary>
+    [Fact]
+    public async Task VerifyAsync_accepts_a_genuine_release()
+    {
+        var dmg = Environment.GetEnvironmentVariable("MACSIGN_TEST_DMG");
+        var version = Environment.GetEnvironmentVariable("MACSIGN_TEST_DMG_VERSION");
+        if (string.IsNullOrEmpty(dmg) || string.IsNullOrEmpty(version)) return;
+        Assert.True(await new UpdateService().VerifyAsync(dmg, version, default));
+    }
 
     [Theory]
     [InlineData("WRONGTEAM0", true,  true,  true)]   // inner app signed by a different Team ID

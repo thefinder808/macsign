@@ -72,8 +72,8 @@ public partial class VerifyViewModel : ObservableObject
     private string _currentPath = "";
     private CancellationTokenSource? _confirmCts;
 
-    /// <summary>True only for a signed Authenticode file with no verify error — the
-    /// only case where "Remove signature" applies.</summary>
+    /// <summary>True for any signed Authenticode file, including one whose signature
+    /// can't be checked — removing it is then the way forward.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RemoveSignatureCommand))]
     private bool _canRemove;
@@ -140,7 +140,10 @@ public partial class VerifyViewModel : ObservableObject
         IntegrityDetail = isError ? r.Error!
             : !r.IsSigned ? "No Authenticode signature present"
             : r.SignatureValid ? "Unmodified — signer signature verifies"
-            : "Modified — signer signature does not verify";
+            : r.Altered ? "Modified — the file was changed after it was signed"
+            : r.Misplaced ? "The signature isn’t where Windows expects it"
+            : r.Broken ? "The signature itself is damaged"
+            : "Can’t be checked — it uses an older kind of digest";
 
         Signer = Dash(r.SignerSubject);
         Issuer = Dash(r.SignerIssuer);
@@ -156,7 +159,7 @@ public partial class VerifyViewModel : ObservableObject
         ChainNote = r.ChainNote ?? "";
         HasChainNote = !string.IsNullOrWhiteSpace(ChainNote);
 
-        CanRemove = r.IsSigned && r.Error is null;
+        CanRemove = r.IsSigned;   // also when the signature can't be checked
 
         HasReport = true;
         ReportChanged?.Invoke();
@@ -199,10 +202,22 @@ public partial class VerifyViewModel : ObservableObject
 
         CancelConfirm();
         ConfirmRemove = false;
-        var outcome = await Task.Run(() => _engine.Remove(_currentPath));
-        if (outcome.Removed) await VerifyPathAsync(_currentPath); // report flips to "Not signed"
-        else RemoveError = outcome.Error ?? "Couldn't remove the signature.";
+        var path = _currentPath;   // another file may be opened while this one is being written
+        var outcome = await Task.Run(() => _engine.Remove(path));
+        if (outcome.Removed)
+        {
+            SignatureRemoved?.Invoke(path);
+            if (path == _currentPath) await VerifyPathAsync(path); // report flips to "Not signed"
+        }
+        else
+        {
+            var error = outcome.Error ?? "Couldn't remove the signature.";
+            RemoveError = path == _currentPath ? error : $"{Path.GetFileName(path)}: {error}";
+        }
     }
+
+    /// <summary>Raised with the file's path once its signature is gone.</summary>
+    public event Action<string>? SignatureRemoved;
 
     private void ArmConfirmTimeout()
     {

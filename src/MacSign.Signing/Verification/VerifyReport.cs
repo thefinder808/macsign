@@ -13,6 +13,22 @@ public sealed record VerifyReport
     /// </summary>
     public bool SignatureValid { get; init; }
 
+    /// <summary>
+    /// True if the file provably changed after it was signed. False when the signature covers
+    /// the file, and also when that can't be judged (for example an old SHA-1 signature).
+    /// </summary>
+    public bool Altered { get; init; }
+
+    /// <summary>True if the signature matches the rest of the file but isn't where Windows
+    /// expects it, so bytes could be hidden beside it.</summary>
+    public bool Misplaced { get; init; }
+
+    /// <summary>
+    /// True if the signature was checked and doesn't hold, for whatever reason. Unlike
+    /// <c>!SignatureValid</c>, false for a signature we can't check (for example SHA-1).
+    /// </summary>
+    public bool Broken { get; init; }
+
     public string? SignerSubject { get; init; }
     public string? SignerIssuer { get; init; }
     public string? SignerSerialNumber { get; init; }

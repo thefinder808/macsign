@@ -279,8 +279,10 @@ public sealed class AppleSigningService
 
     /// <summary>Read-only report on a signed .app/.dmg — signer, Team ID, Hardened
     /// Runtime, notarization ticket, and Gatekeeper acceptance. For a .dmg this
-    /// reports the disk image's OWN state (not its contents).</summary>
-    public async Task<AppleSignReport> InspectAsync(string path, CancellationToken ct)
+    /// reports the disk image's OWN state (not its contents). Reading the stapled ticket needs
+    /// <c>xcrun</c>, which on a Mac without Apple's developer tools fails and asks the user to
+    /// install them; pass <paramref name="checkTicket"/> false where that must not happen.</summary>
+    public async Task<AppleSignReport> InspectAsync(string path, CancellationToken ct, bool checkTicket = true)
     {
         var kind = Classify(path);
         var d = await _runner.RunAsync(Codesign, new[] { "-d", "-vvv", path }, null, ct);
@@ -288,7 +290,9 @@ public sealed class AppleSigningService
             kind == AppleTargetKind.App
                 ? new[] { "--verify", "--deep", "--strict", "--verbose=2", path }
                 : new[] { "--verify", "--strict", "--verbose=2", path }, null, ct);
-        var staple = await _runner.RunAsync(Xcrun, new[] { "stapler", "validate", path }, null, ct);
+        var staple = checkTicket
+            ? await _runner.RunAsync(Xcrun, new[] { "stapler", "validate", path }, null, ct)
+            : new ProcessResult(1, "", "", false);
         var spArgs = kind == AppleTargetKind.App
             ? new[] { "--assess", "--type", "exec", "-vv", path }
             : new[] { "--assess", "--type", "open", "--context", "context:primary-signature", "-v", path };

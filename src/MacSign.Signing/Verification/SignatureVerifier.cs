@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using MacSign.Signing.Cms;
+using MacSign.Signing.Engine;
 using MacSign.Signing.Formats;
 
 namespace MacSign.Signing.Verification;
@@ -46,10 +47,25 @@ public static class SignatureVerifier
 
         var cms = new SignedCms();
         try { cms.Decode(pkcs7); }
-        catch (Exception ex) { return VerifyReport.Failed("Malformed signature: " + ex.Message); }
+        catch (Exception ex) { return VerifyReport.Failed("Malformed signature: " + ex.Message) with { IsSigned = true }; }
 
         if (cms.SignerInfos.Count == 0)
-            return VerifyReport.Failed("Signature contains no signer.");
+            return VerifyReport.Failed("Signature contains no signer.") with { IsSigned = true };
+
+        // Null when the signature uses a digest we don't recompute (e.g. SHA-1).
+        bool? contentMatches = null;
+        if (SpcDigest.TryReadSha256(cms.ContentInfo.Content, out var embedded))
+        {
+            try { contentMatches = embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes)); }
+            catch (Exception ex)
+            {
+                // Signed, but the content can't be hashed (a script that isn't Unicode, a damaged MSI).
+                // Say so rather than guess at a verdict.
+                return VerifyReport.Failed("Couldn't check the signature: " + ex.Message) with { IsSigned = true };
+            }
+        }
+
+        bool misplaced = contentMatches == false && ExistingSignatureGate.IsMisplaced(format, fileBytes, embedded!);
 
         // Certs pulled from the SignedCms wrap native handles; dispose them in the finally
         // rather than waiting on finalization. SignerInfo.Certificate is cached per signer,
@@ -64,8 +80,7 @@ public static class SignatureVerifier
             // must match a fresh digest of the file. This is shared by every signer.
             bool digestMatches =
                 cms.ContentInfo.ContentType?.Value == AuthenticodeOids.SpcIndirectDataContent
-                && SpcDigest.TryReadSha256(cms.ContentInfo.Content, out var embedded)
-                && embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes));
+                && contentMatches == true;
 
             // Report every signer (a co-signed binary has more than one), and note a nested
             // signature rather than silently ignoring it.
@@ -92,6 +107,9 @@ public static class SignatureVerifier
             return new VerifyReport
             {
                 IsSigned = true,
+                Altered = contentMatches == false && !misplaced,
+                Misplaced = misplaced,
+                Broken = contentMatches is not null && !signers[0].SignatureValid,
                 SignatureValid = signers[0].SignatureValid,
                 SignerSubject = primaryCert?.Subject,
                 SignerIssuer = primaryCert?.Issuer,

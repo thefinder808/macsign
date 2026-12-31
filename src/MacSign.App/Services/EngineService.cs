@@ -11,6 +11,16 @@ namespace MacSign.App.Services;
 /// means the file simply wasn't signed; a non-null Error is an IO/format failure.</summary>
 public sealed record RemoveOutcome(bool Removed, string? Error);
 
+/// <summary>What is wrong with a file's existing signature, if anything.</summary>
+public enum SignatureProblem
+{
+    None,
+    /// <summary>The file was changed after it was signed; Windows will reject it.</summary>
+    Altered,
+    /// <summary>The signature is damaged, or can't be checked against the content.</summary>
+    Unverifiable,
+}
+
 /// <summary>
 /// Thin façade over the MacSign.Signing engine — the one place the GUI touches
 /// the engine. Keeps view-models free of engine wiring.
@@ -19,11 +29,19 @@ public class EngineService
 {
     public bool IsSignable(string path) => SignableExtensions.IsSignable(path);
 
-    /// <summary>Best-effort: is this file already Authenticode-signed?</summary>
-    public bool IsAlreadySigned(string path)
+    /// <summary>Best-effort: is this file already Authenticode-signed, and if so, is there a
+    /// problem with that signature worth showing?</summary>
+    public (bool Signed, SignatureProblem Problem) ExistingSignature(string path)
     {
-        try { return SignatureVerifier.Verify(path).IsSigned; }
-        catch { return false; }
+        try
+        {
+            var r = Verify(path);
+            return (r.IsSigned, !r.IsSigned ? SignatureProblem.None
+                : r.Altered ? SignatureProblem.Altered
+                : r.Broken || r.Error is not null ? SignatureProblem.Unverifiable
+                : SignatureProblem.None);
+        }
+        catch { return (false, SignatureProblem.None); }
     }
 
     public virtual AuthenticodeSigner? TryCreateSigner(SigningOptions options, out string? error)

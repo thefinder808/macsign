@@ -103,4 +103,49 @@ public class SignViewModelTests
         Assert.Equal("signing blew up", vm.BannerDetail);
         Assert.Empty(engine.Verified);                            // verify never attempted
     }
+
+    [Fact]
+    public void A_file_changed_after_signing_is_not_shown_as_signed()
+    {
+        var row = new FileItemViewModel("/tmp/a.dll", isSigned: true, sizeBytes: 1, problem: SignatureProblem.Altered);
+        Assert.True(row.ShowProblemPill);
+        Assert.False(row.ShowSignedPill);
+        Assert.False(row.ShowDoneCheck);
+        Assert.False(row.IsSelectable);
+    }
+
+    [Fact]
+    public async Task Removing_the_signature_makes_a_listed_file_signable_again()
+    {
+        var (vm, engine, _) = Setup();
+        engine.VerifyFor = _ => new() { IsSigned = true, Altered = true };
+        await vm.AddPathsAsync(["/tmp/altered.dll"]);
+        Assert.True(vm.Files[^1].ShowProblemPill);
+
+        engine.VerifyFor = _ => VerifyReport.Unsigned();
+        await vm.RefreshPathAsync("/tmp/altered.dll");
+
+        Assert.True(vm.Files[^1].IsSelectable);
+        Assert.Equal(2, vm.Files.Count);
+    }
+
+    [Fact]
+    public async Task A_signature_removed_during_a_run_is_picked_up_when_it_ends()
+    {
+        var (vm, engine, _) = Setup();
+        engine.VerifyFor = _ => new() { IsSigned = true, Altered = true };
+        await vm.AddPathsAsync(["/tmp/altered.dll"]);
+        engine.VerifyFor = p => p.Contains("altered") ? VerifyReport.Unsigned() : new() { IsSigned = true, SignatureValid = true };
+        engine.SignResultFor = _ =>
+        {
+            vm.RefreshPathAsync("/tmp/altered.dll").Wait();   // mid-run: only noted
+            return SignResult.Ok();
+        };
+
+        await vm.SignCommand.ExecuteAsync(null);
+
+        for (int i = 0; i < 100 && !vm.Files[^1].IsSelectable; i++) await Task.Delay(20);
+        Assert.True(vm.Files[^1].IsSelectable);
+        Assert.Equal(SignState.Done, vm.SignState);   // the run's result stays on screen
+    }
 }

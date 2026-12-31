@@ -115,6 +115,10 @@
                                                     <Border Classes="pill ok" IsVisible="{Binding ShowSignedPill}">
                                                         <TextBlock Text="Signed" />
                                                     </Border>
+                                                    <Border Classes="pill warn" IsVisible="{Binding ShowProblemPill}"
+                                                            ToolTip.Tip="{Binding ProblemTip}">
+                                                        <TextBlock Text="{Binding ProblemText}" />
+                                                    </Border>
                                                     <Border Classes="pill ok" IsVisible="{Binding ShowDonePill}">
                                                         <TextBlock Text="Signed now" />
                                                     </Border>

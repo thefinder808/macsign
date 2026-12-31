@@ -53,6 +53,20 @@ internal sealed class PeFormat : ISignatureFormat
         return hash.GetHashAndReset();
     }
 
+    public byte[]? DigestOutsideMisplacedSignature(byte[] fileBytes)
+    {
+        var layout = PeLayout.Parse(fileBytes);
+        if (layout.HasCertTable || !TryExtractDisplacedSignature(fileBytes, layout, out _))
+            return null;
+        return SHA256.HashData(
+        [
+            .. fileBytes[..layout.ChecksumOffset],
+            .. fileBytes[(layout.ChecksumOffset + 4)..layout.CertDirEntryOffset],
+            .. fileBytes[(layout.CertDirEntryOffset + 8)..layout.DeclaredCertOffset],
+            .. fileBytes[(layout.DeclaredCertOffset + layout.DeclaredCertSize)..],
+        ]);
+    }
+
     public byte[] BuildSpcIndirectData(byte[] fileDigest) =>
         SpcEncoder.BuildPeIndirectData(fileDigest);
 
@@ -157,18 +171,18 @@ internal sealed class PeFormat : ISignatureFormat
     public bool TryRemoveSignature(byte[] fileBytes, out byte[] unsignedBytes)
     {
         var layout = PeLayout.Parse(fileBytes);
-        if (!layout.HasCertTable && TryExtractDisplacedSignature(fileBytes, layout, out _))
-            throw new InvalidDataException(
-                "The file has extra data after its signature, so the signature can't be removed safely.");
-        if (!layout.HasCertTable)
+        bool displaced = !layout.HasCertTable && TryExtractDisplacedSignature(fileBytes, layout, out _);
+        if (!layout.HasCertTable && !displaced)
         {
             unsignedBytes = fileBytes;
             return false;
         }
 
         // Drop the trailing attribute cert table, zero its data-directory entry, and
-        // recompute the optional-header checksum over the now-unsigned image.
-        var result = fileBytes[..layout.CertTableOffset];
+        // recompute the optional-header checksum over the now-unsigned image. With data after
+        // the table, only the directory entry goes: a self-extracting installer finds its
+        // payload by file offset, so nothing may move.
+        var result = displaced ? fileBytes.ToArray() : fileBytes[..layout.CertTableOffset];
         BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(layout.CertDirEntryOffset, 4), 0);
         BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(layout.CertDirEntryOffset + 4, 4), 0);
         BinaryPrimitives.WriteUInt32LittleEndian(

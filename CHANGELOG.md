@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-31
+
 ### Added
 - `SignResult.Files` lists what happened to each file: signed, already signed, already signed
   but changed since, or failed. Apps built on the engine can now tell "signed by you" from
@@ -19,15 +21,27 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **PKCS#11 signatures now include the intermediate certificates found on the token.** Without
   them, a Windows PC that can't download the intermediate may not trust the publisher. CA
   certificates on the token are also no longer counted as signing certificates.
-- Signing a whole folder no longer fails on the `._name` files macOS writes on network shares.
+- Signing or adding a whole folder ignores the `._name` files macOS writes on network shares.
 - A signed program with extra data after its signature is left alone. It used to be signed
-  again, which discarded the vendor's signature.
+  again, which discarded the vendor's signature. To sign one anyway, remove its signature first;
+  that now works for these files and leaves the extra data where it was.
 - Each file is read back after signing and left unchanged if the signature isn't readable. A
   PowerShell script that contains the text `# SIG # Begin signature block` is now refused with
   an explanation; it used to be reported as signed.
-- Skipping an already-signed file now warns when the file was changed after it was signed.
+- A file that was changed after it was signed is no longer passed off as signed. Signing it on
+  its own fails with an explanation, signing a folder warns, and the app marks it "Changed after
+  signing". The same goes for a signature that is damaged or can't be
+  checked.
 - Removing the signature from a PowerShell script restores the original bytes. Accented
   characters in scripts saved in an older Windows code page used to be damaged.
+
+### Security
+- The updater also checks Apple's certificate chain, the team and notarization with `codesign`,
+  so it no longer depends on Gatekeeper being turned on.
+- A PowerShell script with a command slipped inside its signature block is no longer reported
+  as valid.
+- PowerShell scripts that aren't saved as UTF-8 or UTF-16 are now refused, with advice to save
+  them as UTF-8. Changes to their accented characters went unnoticed when verifying.
 
 ## [1.5.2] — 2026-10-27
 
@@ -400,7 +414,8 @@ open-source licensing and project files and removes personal defaults from the U
 - Native macOS GUI (Avalonia): Sign / Verify / Profiles / Activity.
 - Tag-driven release CI that builds, signs, and notarizes the `arm64` + `x64` DMGs.
 
-[Unreleased]: https://github.com/thefinder808/macsign/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/thefinder808/macsign/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/thefinder808/macsign/releases/tag/v1.6.0
 [1.5.2]: https://github.com/thefinder808/macsign/releases/tag/v1.5.2
 [1.5.1]: https://github.com/thefinder808/macsign/releases/tag/v1.5.1
 [1.5.0]: https://github.com/thefinder808/macsign/releases/tag/v1.5.0
