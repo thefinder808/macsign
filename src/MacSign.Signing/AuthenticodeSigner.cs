@@ -148,6 +148,13 @@ public sealed class AuthenticodeSigner
                                         "will reject that signature. Remove the signature to sign the file again.");
                         files.Add(new SignedFile(file,
                             altered ? SignedFileOutcome.AlreadySignedButAltered : SignedFileOutcome.AlreadySigned, subject));
+                        // Asked for this one file, "success" would send a broken installer on its
+                        // way. In a folder run it is somebody else's file: warn and carry on.
+                        if (altered && !options.SignAllSignableFiles)
+                            return SignResult.Fail(
+                                $"{Path.GetFileName(file)} already has a signature, but it was changed after it was " +
+                                "signed, so Windows will reject it. Remove the signature, then sign the file again.")
+                                with { Files = files };
                         continue;
                     }
 
@@ -200,13 +207,7 @@ public sealed class AuthenticodeSigner
 
         return Directory
             .EnumerateFiles(sourceFolder, "*", SearchOption.AllDirectories)
-            .Where(f => SignableExtensions.IsSignable(f) && !IsAppleDouble(f))
+            .Where(SignableExtensions.IsSignable)
             .ToList();
     }
-
-    /// <summary>True for the <c>._name</c> companion files macOS writes on network shares and
-    /// non-Apple volumes. <c>._setup.exe</c> holds Finder metadata, not a program, so a batch
-    /// must not trip over it.</summary>
-    private static bool IsAppleDouble(string path) =>
-        Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal);
 }

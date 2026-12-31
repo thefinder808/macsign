@@ -21,7 +21,16 @@ internal sealed partial class Ps1Format : ISignatureFormat
 
     public byte[] ComputeDigest(byte[] fileBytes)
     {
-        var script = Decode(fileBytes);
+        // Strict: bytes that aren't valid in the script's encoding would all decode to the same
+        // replacement character, so a later change to one of them would go unnoticed.
+        Script script;
+        try { script = Decode(fileBytes, strict: true); }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidDataException(
+                "the script isn't saved as UTF-8 or UTF-16 (it may use an older Windows code page). " +
+                "Save it as UTF-8 with BOM first.");
+        }
         string content = StripSignatureBlock(script.Text);
 
         byte[] utf16 = Encoding.Unicode.GetBytes(content); // UTF-16LE, no BOM
@@ -64,12 +73,13 @@ internal sealed partial class Ps1Format : ISignatureFormat
             return false;
 
         var sb = new StringBuilder();
-        foreach (var line in match.Groups["body"].Value.Split('\n'))
+        // The block is left out of the digest, so nothing in it may be executable. PowerShell
+        // ends a comment at CR, LF or CRLF; every line must be a comment of its own.
+        foreach (var line in match.Groups["body"].Value.Split(["\r\n", "\n", "\r"], StringSplitOptions.None))
         {
-            var trimmed = line.Trim();
-            if (trimmed.StartsWith('#'))
-                trimmed = trimmed[1..].Trim();
-            sb.Append(trimmed);
+            if (line.Length == 0) continue;
+            if (line[0] != '#') return false;
+            sb.Append(line[1..].Trim());
         }
 
         try
@@ -148,15 +158,18 @@ internal sealed partial class Ps1Format : ISignatureFormat
 
     private readonly record struct Script(string Text, bool HasBom, Encoding Encoding);
 
-    private static Script Decode(byte[] bytes)
+    private static Script Decode(byte[] bytes, bool strict = false)
     {
+        var utf8 = new UTF8Encoding(false, strict);
+        var utf16 = new UnicodeEncoding(false, false, strict);
+        var utf16be = new UnicodeEncoding(true, false, strict);
         if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
-            return new(Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2), true, Encoding.Unicode);
+            return new(utf16.GetString(bytes, 2, bytes.Length - 2), true, utf16);
         if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
-            return new(Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2), true, Encoding.BigEndianUnicode);
+            return new(utf16be.GetString(bytes, 2, bytes.Length - 2), true, utf16be);
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-            return new(Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3), true, new UTF8Encoding(false));
-        return new(Encoding.UTF8.GetString(bytes), false, new UTF8Encoding(false));
+            return new(utf8.GetString(bytes, 3, bytes.Length - 3), true, utf8);
+        return new(utf8.GetString(bytes), false, utf8);
     }
 
     [GeneratedRegex(@"\r?\n# SIG # Begin signature block")]

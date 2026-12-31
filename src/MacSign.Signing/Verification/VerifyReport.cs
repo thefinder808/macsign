@@ -13,6 +13,12 @@ public sealed record VerifyReport
     /// </summary>
     public bool SignatureValid { get; init; }
 
+    /// <summary>
+    /// True if the file provably changed after it was signed. False when the signature covers
+    /// the file, and also when that can't be judged (for example an old SHA-1 signature).
+    /// </summary>
+    public bool Altered { get; init; }
+
     public string? SignerSubject { get; init; }
     public string? SignerIssuer { get; init; }
     public string? SignerSerialNumber { get; init; }

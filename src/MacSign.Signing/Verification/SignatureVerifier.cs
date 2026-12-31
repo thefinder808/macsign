@@ -51,6 +51,19 @@ public static class SignatureVerifier
         if (cms.SignerInfos.Count == 0)
             return VerifyReport.Failed("Signature contains no signer.");
 
+        // Null when the signature uses a digest we don't recompute (e.g. SHA-1).
+        bool? contentMatches = null;
+        if (SpcDigest.TryReadSha256(cms.ContentInfo.Content, out var embedded))
+        {
+            try { contentMatches = embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes)); }
+            catch (InvalidDataException ex)
+            {
+                // Signed, but the content can't be hashed reliably (a script that isn't Unicode).
+                // Say so rather than guess at a verdict.
+                return VerifyReport.Failed("Couldn't check the signature: " + ex.Message) with { IsSigned = true };
+            }
+        }
+
         // Certs pulled from the SignedCms wrap native handles; dispose them in the finally
         // rather than waiting on finalization. SignerInfo.Certificate is cached per signer,
         // so the loop also covers primaryCert (same instance). The report copies out the
@@ -64,8 +77,7 @@ public static class SignatureVerifier
             // must match a fresh digest of the file. This is shared by every signer.
             bool digestMatches =
                 cms.ContentInfo.ContentType?.Value == AuthenticodeOids.SpcIndirectDataContent
-                && SpcDigest.TryReadSha256(cms.ContentInfo.Content, out var embedded)
-                && embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes));
+                && contentMatches == true;
 
             // Report every signer (a co-signed binary has more than one), and note a nested
             // signature rather than silently ignoring it.
@@ -92,6 +104,7 @@ public static class SignatureVerifier
             return new VerifyReport
             {
                 IsSigned = true,
+                Altered = contentMatches == false,
                 SignatureValid = signers[0].SignatureValid,
                 SignerSubject = primaryCert?.Subject,
                 SignerIssuer = primaryCert?.Issuer,

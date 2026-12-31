@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.Text;
+using MacSign.Signing.Cms;
+using MacSign.Signing.Credentials;
 using MacSign.Signing.Verification;
 
 namespace MacSign.Signing.Tests;
@@ -58,9 +61,16 @@ public sealed class FileOutcomeTests : IDisposable
         var log = new ListProgress();
         var result = await SignAsync(dll, log: log);
 
+        Assert.False(result.Success);   // asked for this one file, so this isn't a success
+        Assert.Contains("changed after it was signed", result.Error);
         Assert.Equal(SignedFileOutcome.AlreadySignedButAltered, Assert.Single(result.Files).Outcome);
+        Assert.True(SignatureVerifier.Verify(dll).Altered);
         Assert.Contains(log.Messages, m => m.StartsWith("WARNING", StringComparison.Ordinal));
         Assert.Equal(bytes, File.ReadAllBytes(dll));
+
+        var folder = await SignAsync(dll, all: true);
+        Assert.True(folder.Success, folder.Error);   // a folder run warns and carries on
+        Assert.Equal(SignedFileOutcome.AlreadySignedButAltered, Assert.Single(folder.Files).Outcome);
     }
 
     [Fact]
@@ -68,15 +78,54 @@ public sealed class FileOutcomeTests : IDisposable
     {
         var dll = FixturePe.CopyToTemp(_tmp.Path);
         await SignAsync(dll);
-        using (var f = File.Open(dll, FileMode.Append)) f.Write(new byte[16]);
+        byte[] payload = [.. "self-extracting payload"u8];
+        using (var f = File.Open(dll, FileMode.Append)) f.Write(payload);
         var before = File.ReadAllBytes(dll);
 
         var result = await SignAsync(dll);
 
-        Assert.NotEqual(SignedFileOutcome.Signed, Assert.Single(result.Files).Outcome);
+        Assert.False(result.Success);
+        Assert.Equal(SignedFileOutcome.AlreadySignedButAltered, Assert.Single(result.Files).Outcome);
         Assert.Equal(before, File.ReadAllBytes(dll));
         Assert.True(SignatureVerifier.Verify(dll).IsSigned);
-        Assert.Throws<InvalidDataException>(() => SignatureRemover.Remove(dll));
+
+        // The advice in the error works: remove, then sign. The payload doesn't move, because
+        // self-extracting installers find it by file offset.
+        Assert.True(SignatureRemover.Remove(dll));
+        Assert.False(SignatureVerifier.Verify(dll).IsSigned);
+        Assert.True((await SignAsync(dll)).Success);
+        Assert.True(SignatureVerifier.Verify(dll).SignatureValid);
+        Assert.Equal(payload, File.ReadAllBytes(dll)[(before.Length - payload.Length)..before.Length]);
+    }
+
+    [Fact]
+    public async Task An_untouched_signature_in_an_unusual_position_is_not_called_altered()
+    {
+        // A table that doesn't start on an 8-byte boundary isn't one we'd write, but the content
+        // still matches what was signed, so it must not be reported as changed.
+        var dll = FixturePe.CopyToTemp(_tmp.Path);
+        byte[] image = [.. File.ReadAllBytes(dll), .. new byte[8 - (int)(new FileInfo(dll).Length % 8)], 0];
+        var pe = new Formats.Pe.PeFormat();
+        using var credential = new PfxCredentialSigner(_options.PfxPath!, _options.Secret);
+
+        async Task<byte[]> SignedOver(byte[] digest)
+        {
+            var cms = await new AuthenticodeCmsBuilder().BuildAsync(
+                pe.BuildSpcIndirectData(digest), credential, _options, default);
+            byte[] file = [.. image, .. new byte[8], .. cms];
+            int dir = Formats.Pe.PeLayout.Parse(file).CertDirEntryOffset;
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(dir, 4), image.Length);
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(dir + 4, 4), 8 + cms.Length);
+            return file;
+        }
+
+        // The digest leaves the table out, so it can be read off a first draft.
+        var draft = await SignedOver(new byte[32]);
+        File.WriteAllBytes(dll, await SignedOver(pe.ComputeDigest(draft)));
+
+        Assert.False(Formats.Pe.PeLayout.Parse(File.ReadAllBytes(dll)).HasCertTable);
+        Assert.True(SignatureVerifier.Verify(dll).SignatureValid);
+        Assert.False(SignatureVerifier.Verify(dll).Altered);
     }
 
     [Fact]
@@ -106,7 +155,6 @@ public sealed class FileOutcomeTests : IDisposable
 
     public static TheoryData<byte[]> Encodings => new()
     {
-        Encoding.Latin1.GetBytes("Write-Host 'Caf\u00e9'\r\n"),                                  // Windows code page
         Encoding.UTF8.GetBytes("Write-Host 'Caf\u00e9'\r\n"),
         (byte[])[0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Write-Host 'Caf\u00e9'\r\n")],
         (byte[])[0xFF, 0xFE, .. Encoding.Unicode.GetBytes("Write-Host 'Caf\u00e9'\r\n")],
@@ -124,5 +172,61 @@ public sealed class FileOutcomeTests : IDisposable
         Assert.True(SignatureRemover.Remove(script));
 
         Assert.Equal(original, File.ReadAllBytes(script));
+    }
+
+    /// <summary>What an older MacSign or another tool leaves behind: a block on a script that
+    /// this version would refuse to sign.</summary>
+    private static byte[] WithBlockFrom(byte[] signedAscii, byte[] script)
+    {
+        var text = Encoding.Latin1.GetString(signedAscii);
+        return [.. script, .. Encoding.Latin1.GetBytes(text[text.IndexOf("\r\n# SIG # Begin", StringComparison.Ordinal)..])];
+    }
+
+    [Fact]
+    public async Task A_script_in_an_older_code_page_is_refused_and_never_called_valid()
+    {
+        // Every invalid byte decodes to the same character, so changing 'é' to 'è' used to go
+        // unnoticed.
+        byte[] original = Encoding.Latin1.GetBytes("Write-Host 'Caf\u00e9'\r\n");
+        var script = Script(original);
+
+        var result = await SignAsync(script);
+
+        Assert.False(result.Success);
+        Assert.Contains("UTF-8", result.Error);
+        Assert.Equal(original, File.ReadAllBytes(script));
+
+        var ascii = Script("Write-Host 1\r\n"u8.ToArray(), "ascii.ps1");
+        await SignAsync(ascii);
+        File.WriteAllBytes(script, WithBlockFrom(File.ReadAllBytes(ascii), original));
+        var report = SignatureVerifier.Verify(script);
+        Assert.True(report.IsSigned);
+        Assert.False(report.SignatureValid);
+        Assert.NotNull(report.Error);
+
+        // Removing the signature still gives the original bytes back.
+        Assert.True(SignatureRemover.Remove(script));
+        Assert.Equal(original, File.ReadAllBytes(script));
+    }
+
+    [Theory]
+    [InlineData("calc\r\n# SIG # End")]
+    [InlineData("# \rcalc\r\n# SIG # End")]   // PowerShell ends a comment at a lone CR
+    [InlineData("calc\r# SIG # End")]
+    public async Task A_command_inside_the_signature_block_is_never_valid(string injected)
+    {
+        var script = Script("Write-Host hi\r\n"u8.ToArray());
+        await SignAsync(script);
+        Assert.True(SignatureVerifier.Verify(script).SignatureValid);
+
+        // Turn the base64 padding into data, so the extra letters stay decodable.
+        var text = File.ReadAllText(script);
+        var end = text.IndexOf("# SIG # End", StringComparison.Ordinal);
+        var body = text[..end].TrimEnd('\r', '\n').TrimEnd('=');
+        while (body[(body.LastIndexOf("\n# ", StringComparison.Ordinal) + 3)..].Length % 4 != 0) body += "A";
+        File.WriteAllText(script, body + "\r\n" + injected + text[(end + "# SIG # End".Length)..]);
+
+        Assert.False(SignatureVerifier.Verify(script).SignatureValid);
+        Assert.False((await SignAsync(script)).Success);
     }
 }

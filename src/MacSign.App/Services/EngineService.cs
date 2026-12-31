@@ -19,11 +19,16 @@ public class EngineService
 {
     public bool IsSignable(string path) => SignableExtensions.IsSignable(path);
 
-    /// <summary>Best-effort: is this file already Authenticode-signed?</summary>
-    public bool IsAlreadySigned(string path)
+    /// <summary>Best-effort: is this file already Authenticode-signed, and if so, was it changed
+    /// after it was signed (which Windows rejects)?</summary>
+    public (bool Signed, bool Altered) ExistingSignature(string path)
     {
-        try { return SignatureVerifier.Verify(path).IsSigned; }
-        catch { return false; }
+        try
+        {
+            var r = SignatureVerifier.Verify(path);
+            return (r.IsSigned, r.Altered);
+        }
+        catch { return (false, false); }
     }
 
     public virtual AuthenticodeSigner? TryCreateSigner(SigningOptions options, out string? error)

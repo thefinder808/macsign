@@ -15,7 +15,10 @@ public static class SignableExtensions
     public static readonly IReadOnlyList<string> All =
         [".exe", ".dll", ".sys", ".msi", ".ps1"];
 
-    /// <summary>True if <paramref name="path"/> has an Authenticode-signable extension.</summary>
+    /// <summary>True if <paramref name="path"/> has an Authenticode-signable extension. False for
+    /// the <c>._name</c> companion files macOS writes on network shares and non-Apple volumes:
+    /// <c>._setup.exe</c> holds Finder metadata, not a program.</summary>
     public static bool IsSignable(string path) =>
-        All.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+        All.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)
+        && !Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal);
 }

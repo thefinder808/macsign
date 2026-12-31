@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
+using System.Security.Cryptography.X509Certificates;
 using MacSign.Signing.Formats.Pe;
 using MacSign.Signing.Pkcs11;
 
@@ -77,5 +79,41 @@ public class Pkcs11Tests
         Assert.Contains("CN=MacSign Test", subjects);
         Assert.Contains("CN=MacSign Test Intermediate", subjects);
         Assert.DoesNotContain("CN=MacSign Test Root", subjects);
+    }
+
+    [Fact]
+    public void A_renewed_intermediate_is_told_apart_from_the_old_one_with_the_same_name()
+    {
+        using var rootKey = RSA.Create(2048);
+        using var root = Ca("CN=Root", rootKey, null, null);
+        using var oldKey = RSA.Create(2048);
+        using var newKey = RSA.Create(2048);
+        using var oldCa = Ca("CN=Intermediate", oldKey, root, rootKey);
+        using var newCa = Ca("CN=Intermediate", newKey, root, rootKey);
+
+        using var leafKey = RSA.Create(2048);
+        using var leaf = Issue("CN=Leaf", leafKey, newCa, newKey, ca: false, withKeyId: true);
+        Assert.Equal([newCa], Pkcs11CredentialSigner.IntermediatesFor(leaf, [oldCa, newCa, root]));
+
+        // Without key identifiers there is no telling, so both are embedded.
+        using var bare = Issue("CN=Leaf", leafKey, newCa, newKey, ca: false, withKeyId: false);
+        Assert.Equal([oldCa, newCa], Pkcs11CredentialSigner.IntermediatesFor(bare, [oldCa, newCa, root]));
+    }
+
+    private static X509Certificate2 Ca(string name, RSA key, X509Certificate2? issuer, RSA? issuerKey) =>
+        Issue(name, key, issuer, issuerKey, ca: true, withKeyId: true);
+
+    private static X509Certificate2 Issue(string name, RSA key, X509Certificate2? issuer, RSA? issuerKey, bool ca, bool withKeyId)
+    {
+        var req = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(ca, false, 0, true));
+        req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
+        if (issuer is not null && withKeyId)
+            req.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false));
+        DateTimeOffset from = DateTimeOffset.UtcNow.AddDays(-1), to = from.AddDays(30);
+        return issuer is null
+            ? req.CreateSelfSigned(from, to)
+            : req.Create(issuer.SubjectName, X509SignatureGenerator.CreateForRSA(issuerKey!, RSASignaturePadding.Pkcs1),
+                from, to, RandomNumberGenerator.GetBytes(8));
     }
 }

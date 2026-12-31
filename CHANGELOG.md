@@ -21,15 +21,26 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **PKCS#11 signatures now include the intermediate certificates found on the token.** Without
   them, a Windows PC that can't download the intermediate may not trust the publisher. CA
   certificates on the token are also no longer counted as signing certificates.
-- Signing a whole folder no longer fails on the `._name` files macOS writes on network shares.
+- Signing or adding a whole folder ignores the `._name` files macOS writes on network shares.
 - A signed program with extra data after its signature is left alone. It used to be signed
-  again, which discarded the vendor's signature.
+  again, which discarded the vendor's signature. To sign one anyway, remove its signature first;
+  that now works for these files and leaves the extra data where it was.
 - Each file is read back after signing and left unchanged if the signature isn't readable. A
   PowerShell script that contains the text `# SIG # Begin signature block` is now refused with
   an explanation; it used to be reported as signed.
-- Skipping an already-signed file now warns when the file was changed after it was signed.
+- A file that was changed after it was signed is no longer passed off as signed. Signing it on
+  its own fails with an explanation, signing a folder warns, and the app marks it "Changed after
+  signing".
 - Removing the signature from a PowerShell script restores the original bytes. Accented
   characters in scripts saved in an older Windows code page used to be damaged.
+
+### Security
+- The updater also checks Apple's certificate chain, the team and notarization with `codesign`,
+  so it no longer depends on Gatekeeper being turned on.
+- A PowerShell script with a command slipped inside its signature block is no longer reported
+  as valid.
+- PowerShell scripts that aren't saved as UTF-8 or UTF-16 are now refused, with advice to save
+  them as UTF-8. Changes to their accented characters went unnoticed when verifying.
 
 ## [1.5.2] — 2026-10-27
 

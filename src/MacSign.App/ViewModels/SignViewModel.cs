@@ -293,7 +293,11 @@ public partial class SignViewModel : ObservableObject
         // The "already signed" probe is a full verify (read + digest); scan off the UI thread
         // so a large file or a multi-file drop doesn't freeze the window.
         var scanned = await Task.Run(() => candidates
-            .Select(p => new FileItemViewModel(p, _engine.IsAlreadySigned(p), SafeSize(p)))
+            .Select(p =>
+            {
+                var (signed, altered) = _engine.ExistingSignature(p);
+                return new FileItemViewModel(p, signed, SafeSize(p), altered);
+            })
             .ToList());
 
         foreach (var item in scanned)

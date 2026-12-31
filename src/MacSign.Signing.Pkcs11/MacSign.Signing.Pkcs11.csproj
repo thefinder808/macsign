@@ -20,4 +20,8 @@
     <ProjectReference Include="..\MacSign.Signing\MacSign.Signing.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="MacSign.Signing.Tests" />
+  </ItemGroup>
+
 </Project>

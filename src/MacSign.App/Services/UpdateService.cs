@@ -43,6 +43,7 @@ public sealed class UpdateService
 
     private const string Hdiutil    = "/usr/bin/hdiutil";
     private const string Ditto      = "/usr/bin/ditto";
+    private const string Codesign   = "/usr/bin/codesign";
     private const string Spctl      = "/usr/sbin/spctl";
     private const string PlistBuddy = "/usr/libexec/PlistBuddy";
 
@@ -185,7 +186,7 @@ public sealed class UpdateService
     /// against the exact same criteria the download was verified against.</summary>
     private async Task<bool> IsTrustedReleaseAsync(string app, string dmgPath, string expectedVersion, CancellationToken ct)
     {
-        var r = await _apple.InspectAsync(app, ct);
+        var r = await _apple.InspectAsync(app, ct, checkTicket: false);
         bool appTrusted = r.Valid
             && string.Equals(r.TeamId, ExpectedTeamId, StringComparison.Ordinal)
             && r.GatekeeperAccepted                                                   // notarized Developer ID
@@ -202,8 +203,25 @@ public sealed class UpdateService
         // so on other Macs it failed and no update could ever be verified.
         var image = await _runner.RunAsync(Spctl,
             new[] { "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", dmgPath }, null, ct);
-        return appTrusted && versionOk && image.Success;
+        return appTrusted && versionOk && image.Success
+            && await MeetsReleaseRequirementAsync(app, ct)
+            && await MeetsReleaseRequirementAsync(dmgPath, ct);
     }
+
+    /// <summary>What the signature on a release must satisfy, in Apple's requirement language:
+    /// an Apple-issued Developer ID Application certificate for our team, and notarized.</summary>
+    public const string ReleaseRequirement =
+        "=anchor apple generic" +
+        " and certificate 1[field.1.2.840.113635.100.6.2.6]" +      // Developer ID CA
+        " and certificate leaf[field.1.2.840.113635.100.6.1.13]" +  // Developer ID Application
+        " and certificate leaf[subject.OU] = \"" + ExpectedTeamId + "\"" +
+        " and notarized";
+
+    /// <summary>Gatekeeper accepts everything once a user turns it off, so its verdict can't be
+    /// the only proof. codesign checks the certificate chain and notarization regardless.</summary>
+    private async Task<bool> MeetsReleaseRequirementAsync(string path, CancellationToken ct) =>
+        (await _runner.RunAsync(Codesign,
+            new[] { "--verify", "--strict", "--test-requirement", ReleaseRequirement, path }, null, ct)).Success;
 
     /// <summary>Read the bundle's <c>CFBundleShortVersionString</c> from its (signature-sealed)
     /// Info.plist via PlistBuddy. Returns null if it can't be read.</summary>

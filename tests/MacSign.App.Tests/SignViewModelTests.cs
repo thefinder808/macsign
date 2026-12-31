@@ -103,4 +103,14 @@ public class SignViewModelTests
         Assert.Equal("signing blew up", vm.BannerDetail);
         Assert.Empty(engine.Verified);                            // verify never attempted
     }
+
+    [Fact]
+    public void A_file_changed_after_signing_is_not_shown_as_signed()
+    {
+        var row = new FileItemViewModel("/tmp/a.dll", isSigned: true, sizeBytes: 1, isAltered: true);
+        Assert.True(row.ShowAlteredPill);
+        Assert.False(row.ShowSignedPill);
+        Assert.False(row.ShowDoneCheck);
+        Assert.False(row.IsSelectable);
+    }
 }

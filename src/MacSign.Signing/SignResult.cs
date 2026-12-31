@@ -26,7 +26,9 @@ public enum SignedFileOutcome
 public sealed record SignedFile(string Path, SignedFileOutcome Outcome, string? Signer = null, bool Timestamped = false);
 
 /// <summary>Outcome of a signing run.</summary>
-/// <param name="Success">True if every targeted file is now signed (or was already signed).</param>
+/// <param name="Success">True if every targeted file is now signed (or was already signed). A
+/// folder run can succeed and still contain <see cref="SignedFileOutcome.AlreadySignedButAltered"/>
+/// files; a single file in that state fails.</param>
 /// <param name="Error">A human-readable message when not successful.</param>
 public sealed record SignResult(bool Success, string? Error)
 {
