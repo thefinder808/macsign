@@ -21,6 +21,12 @@ internal readonly struct PeLayout
     /// <summary>Size of an existing attribute certificate table, or 0 if unsigned.</summary>
     public required int CertTableSize { get; init; }
 
+    /// <summary>The Security directory's raw offset, whether or not it is usable; 0 if absent.</summary>
+    public int DeclaredCertOffset { get; init; }
+
+    /// <summary>The Security directory's raw size, whether or not it is usable; 0 if absent.</summary>
+    public int DeclaredCertSize { get; init; }
+
     public bool HasCertTable => CertTableOffset > 0 && CertTableSize > 0;
 
     /// <summary>Parse the layout, validating just enough structure to be safe.</summary>
@@ -73,10 +79,13 @@ internal readonly struct PeLayout
         uint numberOfRvaAndSizes = BinaryPrimitives.ReadUInt32LittleEndian(file.Slice(dataDirStart - 4, 4));
 
         int certTableOffset = 0, certTableSize = 0;
+        int declaredOffset = 0, declaredSize = 0;
         if (numberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_SECURITY)
         {
             int rawOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(file.Slice(certDirEntryOffset, 4));
             int rawSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(file.Slice(certDirEntryOffset + 4, 4));
+
+            (declaredOffset, declaredSize) = (rawOffset, rawSize);
 
             // Recognise an attribute certificate table only when it is the well-formed
             // trailing region Authenticode mandates: 8-aligned, at/after the directory entry,
@@ -99,6 +108,8 @@ internal readonly struct PeLayout
             CertDirEntryOffset = certDirEntryOffset,
             CertTableOffset = certTableOffset,
             CertTableSize = certTableSize,
+            DeclaredCertOffset = declaredOffset,
+            DeclaredCertSize = declaredSize,
         };
     }
 }

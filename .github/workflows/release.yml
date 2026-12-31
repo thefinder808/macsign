@@ -111,6 +111,8 @@ jobs:
           for dmg in "${dmgs[@]}"; do
             echo "== verifying $dmg =="
             xcrun stapler validate "$dmg"
+            spctl --assess --type open --context context:primary-signature -vv "$dmg" \
+              || { echo "::error::Gatekeeper rejects $dmg"; exit 1; }
             mnt="$(mktemp -d)"
             hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
             ok=1

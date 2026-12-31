@@ -1,4 +1,6 @@
+using System.Security.Cryptography.Pkcs;
 using MacSign.Signing.Formats;
+using MacSign.Signing.Verification;
 
 namespace MacSign.Signing.Engine;
 
@@ -17,5 +19,25 @@ internal static class ExistingSignatureGate
         }
         subject = null;
         return false;
+    }
+
+    /// <summary>
+    /// True when an already-signed file provably no longer matches its signature. False when
+    /// it matches, and also when that can't be judged (only SHA-256 digests are recomputed).
+    /// </summary>
+    public static bool IsAltered(ISignatureFormat format, byte[] fileBytes)
+    {
+        try
+        {
+            if (!format.TryExtractSignature(fileBytes, out var pkcs7)) return false;
+            var cms = new SignedCms();
+            cms.Decode(pkcs7);
+            return SpcDigest.TryReadSha256(cms.ContentInfo.Content, out var embedded)
+                && !embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes));
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

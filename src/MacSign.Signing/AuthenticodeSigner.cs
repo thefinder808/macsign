@@ -115,6 +115,8 @@ public sealed class AuthenticodeSigner
         try
         {
             var failures = new List<string>();
+            var files = new List<SignedFile>();
+            bool timestamped = !string.IsNullOrWhiteSpace(options.TimestampUrl);
             int signedCount = 0;
             foreach (var file in targets)
             {
@@ -139,7 +141,13 @@ public sealed class AuthenticodeSigner
 
                     if (ExistingSignatureGate.IsSigned(format, bytes, out var subject))
                     {
+                        bool altered = ExistingSignatureGate.IsAltered(format, bytes);
                         log?.Report($"Skipping {Path.GetFileName(file)} — already signed ({subject ?? "unknown signer"}).");
+                        if (altered)
+                            log?.Report($"WARNING  {Path.GetFileName(file)} was changed after it was signed, so Windows " +
+                                        "will reject that signature. Remove the signature to sign the file again.");
+                        files.Add(new SignedFile(file,
+                            altered ? SignedFileOutcome.AlreadySignedButAltered : SignedFileOutcome.AlreadySigned, subject));
                         continue;
                     }
 
@@ -147,14 +155,16 @@ public sealed class AuthenticodeSigner
                     byte[] signed = await SignEngine.SignFileBytesAsync(format, credential, options, bytes, ct);
                     await AtomicFile.WriteAsync(file, signed, ct);
                     signedCount++;
+                    files.Add(new SignedFile(file, SignedFileOutcome.Signed, credential.Certificate.Subject, timestamped));
                     log?.Report($"Signed {Path.GetFileName(file)}.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
+                    files.Add(new SignedFile(file, SignedFileOutcome.Failed));
                     // Single-file mode fails fast; batch (--all) keeps going so one bad file
                     // doesn't strand the rest, and every failure is reported at the end.
                     if (!options.SignAllSignableFiles)
-                        return SignResult.Fail($"Failed to sign {Path.GetFileName(file)}: {ex.Message}");
+                        return SignResult.Fail($"Failed to sign {Path.GetFileName(file)}: {ex.Message}") with { Files = files };
                     log?.Report($"Failed {Path.GetFileName(file)}: {ex.Message}");
                     failures.Add($"{Path.GetFileName(file)}: {ex.Message}");
                 }
@@ -170,12 +180,12 @@ public sealed class AuthenticodeSigner
                 // when an operator most needs to reconcile what actually got signed.
                 return SignResult.Fail(
                     $"Signed {signedCount} file(s); {failures.Count} failed:\n  " + string.Join("\n  ", failures))
-                    with { AuthenticatedAs = authenticatedAs };
+                    with { AuthenticatedAs = authenticatedAs, Files = files };
 
             // Report who authorized the run, not just that it worked. For a cloud credential
             // the Entra account is a different thing from the certificate subject, and until
             // now it was only ever named when a request failed.
-            return SignResult.Ok() with { AuthenticatedAs = authenticatedAs };
+            return SignResult.Ok() with { AuthenticatedAs = authenticatedAs, Files = files };
         }
         finally
         {
@@ -190,8 +200,13 @@ public sealed class AuthenticodeSigner
 
         return Directory
             .EnumerateFiles(sourceFolder, "*", SearchOption.AllDirectories)
-            .Where(SignableExtensions.IsSignable)
+            .Where(f => SignableExtensions.IsSignable(f) && !IsAppleDouble(f))
             .ToList();
     }
 
+    /// <summary>True for the <c>._name</c> companion files macOS writes on network shares and
+    /// non-Apple volumes. <c>._setup.exe</c> holds Finder metadata, not a program, so a batch
+    /// must not trip over it.</summary>
+    private static bool IsAppleDouble(string path) =>
+        Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal);
 }

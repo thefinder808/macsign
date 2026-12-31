@@ -43,7 +43,7 @@ public sealed class UpdateService
 
     private const string Hdiutil    = "/usr/bin/hdiutil";
     private const string Ditto      = "/usr/bin/ditto";
-    private const string Xcrun      = "/usr/bin/xcrun";
+    private const string Spctl      = "/usr/sbin/spctl";
     private const string PlistBuddy = "/usr/libexec/PlistBuddy";
 
     private readonly HttpClient _http;
@@ -138,16 +138,14 @@ public sealed class UpdateService
 
     /// <summary>The trust gate. A download installs only if the <b>.app inside</b> the
     /// DMG is Developer-ID signed by our Team ID AND notarized, and the .dmg itself
-    /// carries a stapled notarization ticket. Any failure ⇒ false ⇒ the caller never
+    /// is accepted by Gatekeeper as notarized. Any failure ⇒ false ⇒ the caller never
     /// installs it.
     ///
-    /// We verify the inner app, not the container: our release DMGs are notarized +
-    /// stapled but the <i>image</i> is not codesigned (build-macos.sh codesigns the app
-    /// and notarizes the .dmg), so inspecting the container's own signature rejects every
-    /// legitimate release. <c>spctl --assess --type exec</c> accepts only notarized
-    /// Developer ID code, so it proves both signing and notarization of the app; the app
-    /// itself is not stapled (the ticket lives on the .dmg), so we require the .dmg's
-    /// staple separately rather than the app's. Always detaches.</summary>
+    /// The inner app is what decides: <c>spctl --assess --type exec</c> accepts only
+    /// notarized Developer ID code, so it proves both signing and notarization. The image is
+    /// checked as a second layer; build-macos.sh codesigns it before notarizing. Every tool
+    /// used here ships with macOS — never one that needs Xcode or the Command Line Tools,
+    /// which most users don't have. Always detaches.</summary>
     public async Task<bool> VerifyAsync(string dmgPath, string expectedVersion, CancellationToken ct)
     {
         if (AppleSigningService.Classify(dmgPath) != AppleTargetKind.Dmg) return false;
@@ -182,7 +180,7 @@ public sealed class UpdateService
 
     /// <summary>The trust gate applied to a mounted release. The <paramref name="app"/> must be
     /// Developer-ID signed by our Team ID AND notarized, carry our signed bundle id + executable
-    /// and the advertised version, and the <paramref name="dmgPath"/> must be stapled. Shared by
+    /// and the advertised version, and the <paramref name="dmgPath"/> must be a signed, notarized image. Shared by
     /// <see cref="VerifyAsync"/> and the install step so the bundle we install is re-checked
     /// against the exact same criteria the download was verified against.</summary>
     private async Task<bool> IsTrustedReleaseAsync(string app, string dmgPath, string expectedVersion, CancellationToken ct)
@@ -199,9 +197,12 @@ public sealed class UpdateService
         bool versionOk = string.Equals(
             await ReadShortVersionAsync(app, ct), expectedVersion, StringComparison.Ordinal);
 
-        // Defense in depth: the .dmg must itself be a stapled release.
-        var staple = await _runner.RunAsync(Xcrun, new[] { "stapler", "validate", dmgPath }, null, ct);
-        return appTrusted && versionOk && staple.Success;
+        // Defense in depth: the .dmg must itself be a signed, notarized image. Not `xcrun
+        // stapler validate`: xcrun only works with Xcode or the Command Line Tools installed,
+        // so on other Macs it failed and no update could ever be verified.
+        var image = await _runner.RunAsync(Spctl,
+            new[] { "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", dmgPath }, null, ct);
+        return appTrusted && versionOk && image.Success;
     }
 
     /// <summary>Read the bundle's <c>CFBundleShortVersionString</c> from its (signature-sealed)

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using MacSign.Signing.Cms;
 
 namespace MacSign.Signing.Formats.Pe;
@@ -97,7 +98,9 @@ internal sealed class PeFormat : ISignatureFormat
         try { layout = PeLayout.Parse(fileBytes); }
         catch { return false; }
 
-        if (!layout.HasCertTable || layout.CertTableSize < 8)
+        if (!layout.HasCertTable)
+            return TryExtractDisplacedSignature(fileBytes, layout, out pkcs7Der);
+        if (layout.CertTableSize < 8)
             return false;
         long end = (long)layout.CertTableOffset + layout.CertTableSize;
         if (layout.CertTableOffset + 8 > fileBytes.Length || end > fileBytes.Length)
@@ -122,9 +125,41 @@ internal sealed class PeFormat : ISignatureFormat
         }
     }
 
+    /// <summary>
+    /// A real signature that is no longer the file's tail, because something was appended after
+    /// it. The layout refuses to treat it as a table (it can't be replaced in place), but the
+    /// file must still count as signed: signing it again would quietly discard the vendor's
+    /// signature. Requires an actual decodable PKCS#7 with a signer, so a garbage directory
+    /// entry is still just an unsigned file.
+    /// </summary>
+    private static bool TryExtractDisplacedSignature(byte[] fileBytes, PeLayout layout, out byte[] pkcs7Der)
+    {
+        pkcs7Der = [];
+        int offset = layout.DeclaredCertOffset, size = layout.DeclaredCertSize;
+        if (offset < layout.CertDirEntryOffset + 8 || size <= 8 || (long)offset + size > fileBytes.Length)
+            return false;
+        try
+        {
+            var reader = new AsnReader(new ReadOnlyMemory<byte>(fileBytes, offset + 8, size - 8), AsnEncodingRules.BER);
+            var der = reader.PeekEncodedValue().ToArray();
+            var cms = new SignedCms();
+            cms.Decode(der);
+            if (cms.SignerInfos.Count == 0) return false;
+            pkcs7Der = der;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public bool TryRemoveSignature(byte[] fileBytes, out byte[] unsignedBytes)
     {
         var layout = PeLayout.Parse(fileBytes);
+        if (!layout.HasCertTable && TryExtractDisplacedSignature(fileBytes, layout, out _))
+            throw new InvalidDataException(
+                "The file has extra data after its signature, so the signature can't be removed safely.");
         if (!layout.HasCertTable)
         {
             unsignedBytes = fileBytes;

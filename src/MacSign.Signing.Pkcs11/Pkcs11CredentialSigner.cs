@@ -16,6 +16,7 @@ internal sealed class Pkcs11CredentialSigner : ICredentialSigner
     private readonly Pkcs11X509Store _store;
     private readonly X509Certificate2 _certificate;
     private readonly AsymmetricAlgorithm _signingKey;
+    private readonly List<X509Certificate2> _chain = [];
 
     public Pkcs11CredentialSigner(string modulePath, string? pin, string? thumbprint)
     {
@@ -26,15 +27,17 @@ internal sealed class Pkcs11CredentialSigner : ICredentialSigner
         // authenticated session is closed rather than leaked.
         try
         {
-            // The store pairs certificate + private-key objects by CKA_ID, so the certs
-            // it lists are signing-capable; GetPrivateKey() below confirms a key is present.
-            var candidates = new List<Pkcs11X509Certificate>();
+            // The store lists every certificate on the token and pairs each with its private
+            // key by CKA_ID. Only those with a key can sign; the rest are usually the CA
+            // certificates a vendor loads alongside, which belong in the signature's chain.
+            var all = new List<Pkcs11X509Certificate>();
             foreach (var slot in _store.Slots)
             {
                 if (slot.Token is not { } token)
                     continue;
-                candidates.AddRange(token.Certificates);
+                all.AddRange(token.Certificates);
             }
+            var candidates = all.Where(c => c.HasPrivateKeyObject).ToList();
 
             var chosen = thumbprint is not null
                 ? candidates.FirstOrDefault(c =>
@@ -51,6 +54,8 @@ internal sealed class Pkcs11CredentialSigner : ICredentialSigner
             _certificate = chosen.Info.ParsedCertificate;
             _signingKey = chosen.GetPrivateKey()
                 ?? throw new InvalidOperationException("The token's private key is not accessible.");
+
+            _chain.AddRange(IntermediatesFor(_certificate, all.Select(c => c.Info.ParsedCertificate).ToList()));
         }
         catch
         {
@@ -63,11 +68,31 @@ internal sealed class Pkcs11CredentialSigner : ICredentialSigner
 
     public AsymmetricAlgorithm SigningKey => _signingKey;
 
-    public IReadOnlyList<X509Certificate2> Chain => [];
+    public IReadOnlyList<X509Certificate2> Chain => _chain;
+
+    /// <summary>The issuers of <paramref name="leaf"/> found among <paramref name="available"/>,
+    /// nearest first and without the self-signed root. Windows needs these embedded: it can't
+    /// always download a missing intermediate, and then reports the publisher as untrusted.</summary>
+    internal static IEnumerable<X509Certificate2> IntermediatesFor(
+        X509Certificate2 leaf, IReadOnlyList<X509Certificate2> available)
+    {
+        var current = leaf;
+        var used = new HashSet<string> { leaf.Thumbprint };
+        while (available.FirstOrDefault(c =>
+                   c.SubjectName.RawData.AsSpan().SequenceEqual(current.IssuerName.RawData)
+                   && !c.SubjectName.RawData.AsSpan().SequenceEqual(c.IssuerName.RawData)
+                   && !used.Contains(c.Thumbprint)) is { } issuer)
+        {
+            used.Add(issuer.Thumbprint);
+            yield return issuer;
+            current = issuer;
+        }
+    }
 
     public void Dispose()
     {
         _signingKey.Dispose();
+        foreach (var cert in _chain) cert.Dispose();
         _certificate.Dispose(); // parity with PfxCredentialSigner / AzureTrustedSigner
         _store.Dispose();
     }
