@@ -140,7 +140,10 @@ public partial class VerifyViewModel : ObservableObject
         IntegrityDetail = isError ? r.Error!
             : !r.IsSigned ? "No Authenticode signature present"
             : r.SignatureValid ? "Unmodified — signer signature verifies"
-            : "Modified — signer signature does not verify";
+            : r.Altered ? "Modified — the file was changed after it was signed"
+            : r.Misplaced ? "The signature isn’t where Windows expects it"
+            : r.Broken ? "The signature itself is damaged"
+            : "Can’t be checked — it uses an older kind of digest";
 
         Signer = Dash(r.SignerSubject);
         Issuer = Dash(r.SignerIssuer);
@@ -206,7 +209,11 @@ public partial class VerifyViewModel : ObservableObject
             SignatureRemoved?.Invoke(path);
             if (path == _currentPath) await VerifyPathAsync(path); // report flips to "Not signed"
         }
-        else if (path == _currentPath) RemoveError = outcome.Error ?? "Couldn't remove the signature.";
+        else
+        {
+            var error = outcome.Error ?? "Couldn't remove the signature.";
+            RemoveError = path == _currentPath ? error : $"{Path.GetFileName(path)}: {error}";
+        }
     }
 
     /// <summary>Raised with the file's path once its signature is gone.</summary>

@@ -57,13 +57,15 @@ public static class SignatureVerifier
         if (SpcDigest.TryReadSha256(cms.ContentInfo.Content, out var embedded))
         {
             try { contentMatches = embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes)); }
-            catch (InvalidDataException ex)
+            catch (Exception ex)
             {
-                // Signed, but the content can't be hashed reliably (a script that isn't Unicode).
+                // Signed, but the content can't be hashed (a script that isn't Unicode, a damaged MSI).
                 // Say so rather than guess at a verdict.
                 return VerifyReport.Failed("Couldn't check the signature: " + ex.Message) with { IsSigned = true };
             }
         }
+
+        bool misplaced = contentMatches == false && ExistingSignatureGate.IsMisplaced(format, fileBytes, embedded!);
 
         // Certs pulled from the SignedCms wrap native handles; dispose them in the finally
         // rather than waiting on finalization. SignerInfo.Certificate is cached per signer,
@@ -105,7 +107,8 @@ public static class SignatureVerifier
             return new VerifyReport
             {
                 IsSigned = true,
-                Altered = contentMatches == false && !ExistingSignatureGate.IsMisplaced(format, fileBytes, embedded!),
+                Altered = contentMatches == false && !misplaced,
+                Misplaced = misplaced,
                 Broken = contentMatches is not null && !signers[0].SignatureValid,
                 SignatureValid = signers[0].SignatureValid,
                 SignerSubject = primaryCert?.Subject,

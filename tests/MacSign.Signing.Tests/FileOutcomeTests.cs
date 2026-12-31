@@ -128,6 +128,7 @@ public sealed class FileOutcomeTests : IDisposable
         Assert.False(report.Altered);
         Assert.False(report.SignatureValid);   // nor vouched for
         Assert.True(report.Broken);
+        Assert.True(report.Misplaced);
         Assert.Equal(SignedFileOutcome.AlreadySignedButUnverifiable, Assert.Single((await SignAsync(dll)).Files).Outcome);
     }
 
