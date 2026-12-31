@@ -28,15 +28,6 @@ jobs:
       - name: Test
         run: dotnet test -c Release --no-build
 
-      - name: TEMPORARY - updater accepts the live release without developer tools
-        run: |
-          mkdir -p "$RUNNER_TEMP/rel"
-          curl -fsSL -o "$RUNNER_TEMP/rel/MacSign-1.5.2-osx-arm64.dmg" https://github.com/thefinder808/macsign/releases/download/v1.5.2/MacSign-1.5.2-osx-arm64.dmg
-          export MACSIGN_TEST_DMG="$RUNNER_TEMP/rel/MacSign-1.5.2-osx-arm64.dmg" MACSIGN_TEST_DMG_VERSION=1.5.2
-          bad='=anchor apple generic and certificate leaf[subject.OU] = "WRONGTEAM0" and notarized'
-          codesign --verify --strict --test-requirement "$bad" "$MACSIGN_TEST_DMG" && echo "WRONG TEAM: accepted" || echo "WRONG TEAM: refused"
-          DEVELOPER_DIR=/nonexistent dotnet test tests/MacSign.App.Tests -c Release --no-build --filter VerifyAsync_accepts_a_genuine_release
-
       - name: Sign fixtures (on macOS — proves the cross-platform claim)
         env:
           PFX_PW: macsign-ci-throwaway
