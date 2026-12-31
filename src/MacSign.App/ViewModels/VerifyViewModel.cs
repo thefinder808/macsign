@@ -199,13 +199,14 @@ public partial class VerifyViewModel : ObservableObject
 
         CancelConfirm();
         ConfirmRemove = false;
-        var outcome = await Task.Run(() => _engine.Remove(_currentPath));
+        var path = _currentPath;   // another file may be opened while this one is being written
+        var outcome = await Task.Run(() => _engine.Remove(path));
         if (outcome.Removed)
         {
-            SignatureRemoved?.Invoke(_currentPath);
-            await VerifyPathAsync(_currentPath); // report flips to "Not signed"
+            SignatureRemoved?.Invoke(path);
+            if (path == _currentPath) await VerifyPathAsync(path); // report flips to "Not signed"
         }
-        else RemoveError = outcome.Error ?? "Couldn't remove the signature.";
+        else if (path == _currentPath) RemoveError = outcome.Error ?? "Couldn't remove the signature.";
     }
 
     /// <summary>Raised with the file's path once its signature is gone.</summary>

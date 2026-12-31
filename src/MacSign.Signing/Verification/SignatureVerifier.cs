@@ -47,10 +47,10 @@ public static class SignatureVerifier
 
         var cms = new SignedCms();
         try { cms.Decode(pkcs7); }
-        catch (Exception ex) { return VerifyReport.Failed("Malformed signature: " + ex.Message); }
+        catch (Exception ex) { return VerifyReport.Failed("Malformed signature: " + ex.Message) with { IsSigned = true }; }
 
         if (cms.SignerInfos.Count == 0)
-            return VerifyReport.Failed("Signature contains no signer.");
+            return VerifyReport.Failed("Signature contains no signer.") with { IsSigned = true };
 
         // Null when the signature uses a digest we don't recompute (e.g. SHA-1).
         bool? contentMatches = null;
@@ -106,6 +106,7 @@ public static class SignatureVerifier
             {
                 IsSigned = true,
                 Altered = contentMatches == false && !ExistingSignatureGate.IsMisplaced(format, fileBytes, embedded!),
+                Broken = contentMatches is not null && !signers[0].SignatureValid,
                 SignatureValid = signers[0].SignatureValid,
                 SignerSubject = primaryCert?.Subject,
                 SignerIssuer = primaryCert?.Issuer,

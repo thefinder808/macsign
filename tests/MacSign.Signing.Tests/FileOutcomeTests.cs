@@ -127,7 +127,30 @@ public sealed class FileOutcomeTests : IDisposable
         var report = SignatureVerifier.Verify(dll);
         Assert.False(report.Altered);
         Assert.False(report.SignatureValid);   // nor vouched for
-        Assert.Equal(SignedFileOutcome.AlreadySigned, Assert.Single((await SignAsync(dll)).Files).Outcome);
+        Assert.True(report.Broken);
+        Assert.Equal(SignedFileOutcome.AlreadySignedButUnverifiable, Assert.Single((await SignAsync(dll)).Files).Outcome);
+    }
+
+    [Theory]
+    [InlineData(true)]    // the signature value
+    [InlineData(false)]   // cut short, so it can't be read at all
+    public async Task A_damaged_signature_is_not_passed_off_as_signed(bool flip)
+    {
+        var script = Script("Write-Host hi\r\n"u8.ToArray());
+        await SignAsync(script);
+        Assert.True(new Formats.Ps1.Ps1Format().TryExtractSignature(File.ReadAllBytes(script), out var cms));
+        SignatureRemover.Remove(script);
+        if (flip) cms[^5] ^= 1; else cms = cms[..^40];
+        File.WriteAllBytes(script, new Formats.Ps1.Ps1Format().Embed(File.ReadAllBytes(script), cms));
+
+        var result = await SignAsync(script);
+        Assert.False(result.Success);
+        Assert.Equal(SignedFileOutcome.AlreadySignedButUnverifiable, Assert.Single(result.Files).Outcome);
+        var report = SignatureVerifier.Verify(script);
+        Assert.True(report.IsSigned);   // so the app offers to remove it
+        Assert.False(report.SignatureValid);
+        Assert.True(SignatureRemover.Remove(script));
+        Assert.True((await SignAsync(script)).Success);
     }
 
     [Fact]
@@ -148,6 +171,7 @@ public sealed class FileOutcomeTests : IDisposable
         var report = SignatureVerifier.Verify(dll);
         Assert.True(report.IsSigned);
         Assert.False(report.SignatureValid);
+        Assert.False((await SignAsync(dll)).Success);
     }
 
     [Fact]

@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
+using MacSign.Signing.Cms;
 using MacSign.Signing.Formats;
 using MacSign.Signing.Verification;
 
@@ -31,9 +33,9 @@ internal static class ExistingSignatureGate
     public static (SignedFileOutcome Outcome, string? Reason) Judge(ISignatureFormat format, byte[] fileBytes)
     {
         byte[] embedded;
+        var cms = new SignedCms();
         try
         {
-            var cms = new SignedCms();
             if (!format.TryExtractSignature(fileBytes, out var pkcs7)) return (SignedFileOutcome.AlreadySigned, null);
             cms.Decode(pkcs7);
             if (!SpcDigest.TryReadSha256(cms.ContentInfo.Content, out embedded)) return (SignedFileOutcome.AlreadySigned, null);
@@ -45,18 +47,31 @@ internal static class ExistingSignatureGate
 
         try
         {
-            return (IsAltered(format, fileBytes, embedded)
-                ? SignedFileOutcome.AlreadySignedButAltered : SignedFileOutcome.AlreadySigned, null);
+            if (!embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes)))
+                return IsMisplaced(format, fileBytes, embedded)
+                    ? (SignedFileOutcome.AlreadySignedButUnverifiable, "the signature isn't where Windows expects it.")
+                    : (SignedFileOutcome.AlreadySignedButAltered, null);
         }
-        catch (InvalidDataException ex)
+        // Whatever a damaged file makes its reader throw: it is still a signed file we must
+        // leave alone, not a failure to sign.
+        catch (Exception ex)
         {
             return (SignedFileOutcome.AlreadySignedButUnverifiable, ex.Message);
         }
+
+        return IsIntact(cms)
+            ? (SignedFileOutcome.AlreadySigned, null)
+            : (SignedFileOutcome.AlreadySignedButUnverifiable, "the signature itself is damaged.");
     }
 
-    private static bool IsAltered(ISignatureFormat format, byte[] fileBytes, byte[] embedded) =>
-        !embedded.AsSpan().SequenceEqual(format.ComputeDigest(fileBytes))
-        && !IsMisplaced(format, fileBytes, embedded);
+    /// <summary>The primary signer's signature verifies over Authenticode content.</summary>
+    private static bool IsIntact(SignedCms cms)
+    {
+        if (cms.ContentInfo.ContentType?.Value != AuthenticodeOids.SpcIndirectDataContent || cms.SignerInfos.Count == 0)
+            return false;
+        try { cms.SignerInfos[0].CheckSignature(verifySignatureOnly: true); return true; }
+        catch (CryptographicException) { return false; }
+    }
 
     /// <summary>The digest matches everything outside a signature in an unexpected place.</summary>
     public static bool IsMisplaced(ISignatureFormat format, byte[] fileBytes, byte[] embedded) =>

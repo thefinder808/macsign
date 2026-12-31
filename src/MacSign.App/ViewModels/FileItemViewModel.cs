@@ -29,11 +29,12 @@ public partial class FileItemViewModel : ObservableObject
     public SignatureProblem Problem { get; }
     private bool HasProblem => Problem != SignatureProblem.None;
 
-    public string ProblemText => Problem == SignatureProblem.Altered ? "Changed after signing" : "Can’t check signature";
-    public string ProblemTip => (Problem == SignatureProblem.Altered
-        ? "This file was changed after it was signed, so Windows will reject its signature."
-        : "This file has a signature, but MacSign can’t check it. The Verify screen says why.")
-        + " To sign it again, remove the signature on the Verify screen first.";
+    public string ProblemText => Problem == SignatureProblem.Altered ? "Changed after signing" : "Signature not confirmed";
+    public string ProblemTip => Problem == SignatureProblem.Altered
+        ? "This file was changed after it was signed, so Windows will reject its signature. " +
+          "To sign it again, remove the signature on the Verify screen first."
+        : "This file has a signature that MacSign can’t confirm. Open it on the Verify screen to see why " +
+          "before removing it: the signature may still be good on Windows.";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSelectable), nameof(RowOpacity), nameof(ShowProblemPill),

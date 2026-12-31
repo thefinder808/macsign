@@ -316,11 +316,22 @@ public partial class SignViewModel : ObservableObject
     public async Task RefreshPathAsync(string path)
     {
         bool Same(FileItemViewModel f) => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase);
-        if (IsSigning || !Files.Any(Same)) return;
+        if (!Files.Any(Same)) return;
+        if (IsSigning) { _staleAfterRun.Add(path); return; }
         var fresh = await Task.Run(() => Scan(path));
-        if (IsSigning || Files.FirstOrDefault(Same) is not { } row) return;
-        Files[Files.IndexOf(row)] = fresh;
-        if (SignState == SignState.Done) SignState = SignState.Idle;
+        if (IsSigning) { _staleAfterRun.Add(path); return; }
+        if (Files.FirstOrDefault(Same) is { } row) Files[Files.IndexOf(row)] = fresh;
+    }
+
+    /// <summary>Paths that changed while a run held the list; re-read once it ends.</summary>
+    private readonly HashSet<string> _staleAfterRun = new(StringComparer.OrdinalIgnoreCase);
+
+    partial void OnSignStateChanged(SignState value)
+    {
+        if (value == SignState.Signing || _staleAfterRun.Count == 0) return;
+        var stale = _staleAfterRun.ToList();
+        _staleAfterRun.Clear();
+        foreach (var path in stale) _ = RefreshPathAsync(path);
     }
 
     private static long SafeSize(string p)

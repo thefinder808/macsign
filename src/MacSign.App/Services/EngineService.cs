@@ -17,7 +17,7 @@ public enum SignatureProblem
     None,
     /// <summary>The file was changed after it was signed; Windows will reject it.</summary>
     Altered,
-    /// <summary>The signature can't be checked against the content.</summary>
+    /// <summary>The signature is damaged, or can't be checked against the content.</summary>
     Unverifiable,
 }
 
@@ -38,7 +38,7 @@ public class EngineService
             var r = Verify(path);
             return (r.IsSigned, !r.IsSigned ? SignatureProblem.None
                 : r.Altered ? SignatureProblem.Altered
-                : r.Error is not null ? SignatureProblem.Unverifiable
+                : r.Broken || r.Error is not null ? SignatureProblem.Unverifiable
                 : SignatureProblem.None);
         }
         catch { return (false, SignatureProblem.None); }
