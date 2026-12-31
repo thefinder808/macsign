@@ -107,10 +107,25 @@ public class SignViewModelTests
     [Fact]
     public void A_file_changed_after_signing_is_not_shown_as_signed()
     {
-        var row = new FileItemViewModel("/tmp/a.dll", isSigned: true, sizeBytes: 1, isAltered: true);
-        Assert.True(row.ShowAlteredPill);
+        var row = new FileItemViewModel("/tmp/a.dll", isSigned: true, sizeBytes: 1, problem: SignatureProblem.Altered);
+        Assert.True(row.ShowProblemPill);
         Assert.False(row.ShowSignedPill);
         Assert.False(row.ShowDoneCheck);
         Assert.False(row.IsSelectable);
+    }
+
+    [Fact]
+    public async Task Removing_the_signature_makes_a_listed_file_signable_again()
+    {
+        var (vm, engine, _) = Setup();
+        engine.VerifyFor = _ => new() { IsSigned = true, Altered = true };
+        await vm.AddPathsAsync(["/tmp/altered.dll"]);
+        Assert.True(vm.Files[^1].ShowProblemPill);
+
+        engine.VerifyFor = _ => VerifyReport.Unsigned();
+        await vm.RefreshPathAsync("/tmp/altered.dll");
+
+        Assert.True(vm.Files[^1].IsSelectable);
+        Assert.Equal(2, vm.Files.Count);
     }
 }

@@ -204,8 +204,8 @@ public sealed class UpdateService
         var image = await _runner.RunAsync(Spctl,
             new[] { "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", dmgPath }, null, ct);
         return appTrusted && versionOk && image.Success
-            && await MeetsReleaseRequirementAsync(app, ct)
-            && await MeetsReleaseRequirementAsync(dmgPath, ct);
+            && await MeetsReleaseRequirementAsync(dmgPath, ct)
+            && await MeetsReleaseRequirementAsync(app, ct);
     }
 
     /// <summary>What the signature on a release must satisfy, in Apple's requirement language:
@@ -218,10 +218,11 @@ public sealed class UpdateService
         " and notarized";
 
     /// <summary>Gatekeeper accepts everything once a user turns it off, so its verdict can't be
-    /// the only proof. codesign checks the certificate chain and notarization regardless.</summary>
+    /// the only proof. codesign checks the certificate chain and notarization regardless; it asks
+    /// Apple, because the app inside the image has no stapled ticket of its own.</summary>
     private async Task<bool> MeetsReleaseRequirementAsync(string path, CancellationToken ct) =>
         (await _runner.RunAsync(Codesign,
-            new[] { "--verify", "--strict", "--test-requirement", ReleaseRequirement, path }, null, ct)).Success;
+            new[] { "--verify", "--strict", "--check-notarization", "--test-requirement", ReleaseRequirement, path }, null, ct)).Success;
 
     /// <summary>Read the bundle's <c>CFBundleShortVersionString</c> from its (signature-sealed)
     /// Info.plist via PlistBuddy. Returns null if it can't be read.</summary>

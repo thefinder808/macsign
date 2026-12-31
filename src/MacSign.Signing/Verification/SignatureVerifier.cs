@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using MacSign.Signing.Cms;
+using MacSign.Signing.Engine;
 using MacSign.Signing.Formats;
 
 namespace MacSign.Signing.Verification;
@@ -104,7 +105,7 @@ public static class SignatureVerifier
             return new VerifyReport
             {
                 IsSigned = true,
-                Altered = contentMatches == false,
+                Altered = contentMatches == false && !ExistingSignatureGate.IsMisplaced(format, fileBytes, embedded!),
                 SignatureValid = signers[0].SignatureValid,
                 SignerSubject = primaryCert?.Subject,
                 SignerIssuer = primaryCert?.Issuer,

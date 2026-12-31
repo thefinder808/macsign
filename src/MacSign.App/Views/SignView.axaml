@@ -115,9 +115,9 @@
                                                     <Border Classes="pill ok" IsVisible="{Binding ShowSignedPill}">
                                                         <TextBlock Text="Signed" />
                                                     </Border>
-                                                    <Border Classes="pill warn" IsVisible="{Binding ShowAlteredPill}"
-                                                            ToolTip.Tip="This file was changed after it was signed, so Windows will reject its signature. Remove the signature on the Verify screen, then sign it again.">
-                                                        <TextBlock Text="Changed after signing" />
+                                                    <Border Classes="pill warn" IsVisible="{Binding ShowProblemPill}"
+                                                            ToolTip.Tip="{Binding ProblemTip}">
+                                                        <TextBlock Text="{Binding ProblemText}" />
                                                     </Border>
                                                     <Border Classes="pill ok" IsVisible="{Binding ShowDonePill}">
                                                         <TextBlock Text="Signed now" />

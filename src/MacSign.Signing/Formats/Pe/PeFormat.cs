@@ -32,15 +32,7 @@ internal sealed class PeFormat : ISignatureFormat
         hash.AppendData(file[(layout.ChecksumOffset + 4)..layout.CertDirEntryOffset]);
 
         int afterEntry = layout.CertDirEntryOffset + 8;
-        if (!layout.HasCertTable && TryExtractDisplacedSignature(fileBytes, layout, out _))
-        {
-            // Signed, but the table isn't an aligned tail. Leave out the declared table and hash
-            // everything else, as a verifier does: extra data then shows up as a mismatch, and a
-            // table that is merely laid out unusually still matches.
-            hash.AppendData(file[afterEntry..layout.DeclaredCertOffset]);
-            hash.AppendData(file[(layout.DeclaredCertOffset + layout.DeclaredCertSize)..]);
-        }
-        else if (layout.HasCertTable)
+        if (layout.HasCertTable)
         {
             // Exclude the existing attribute cert table; hash before and after it.
             hash.AppendData(file[afterEntry..layout.CertTableOffset]);
@@ -59,6 +51,20 @@ internal sealed class PeFormat : ISignatureFormat
         }
 
         return hash.GetHashAndReset();
+    }
+
+    public byte[]? DigestOutsideMisplacedSignature(byte[] fileBytes)
+    {
+        var layout = PeLayout.Parse(fileBytes);
+        if (layout.HasCertTable || !TryExtractDisplacedSignature(fileBytes, layout, out _))
+            return null;
+        return SHA256.HashData(
+        [
+            .. fileBytes[..layout.ChecksumOffset],
+            .. fileBytes[(layout.ChecksumOffset + 4)..layout.CertDirEntryOffset],
+            .. fileBytes[(layout.CertDirEntryOffset + 8)..layout.DeclaredCertOffset],
+            .. fileBytes[(layout.DeclaredCertOffset + layout.DeclaredCertSize)..],
+        ]);
     }
 
     public byte[] BuildSpcIndirectData(byte[] fileDigest) =>

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MacSign.App.Services;
 
 namespace MacSign.App.ViewModels;
 
@@ -12,30 +13,37 @@ public partial class FileItemViewModel : ObservableObject
     public string Ext { get; }       // lowercase, no dot (exe/dll/sys/msi/ps1)
     public string SizeText { get; }
 
-    public FileItemViewModel(string path, bool isSigned, long sizeBytes, bool isAltered = false)
+    public FileItemViewModel(string path, bool isSigned, long sizeBytes, SignatureProblem problem = SignatureProblem.None)
     {
         Path = path;
         Name = System.IO.Path.GetFileName(path);
         Ext = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         SizeText = FormatSize(sizeBytes);
         _isSigned = isSigned;
-        IsAltered = isAltered;
+        Problem = problem;
         // Pre-signed files start deselected; unsigned start selected (the common case).
         _isSelected = !isSigned;
     }
 
-    /// <summary>Signed, but changed since: Windows will reject the signature.</summary>
-    public bool IsAltered { get; }
+    /// <summary>What is wrong with the signature the file came with, if anything.</summary>
+    public SignatureProblem Problem { get; }
+    private bool HasProblem => Problem != SignatureProblem.None;
+
+    public string ProblemText => Problem == SignatureProblem.Altered ? "Changed after signing" : "Can’t check signature";
+    public string ProblemTip => (Problem == SignatureProblem.Altered
+        ? "This file was changed after it was signed, so Windows will reject its signature."
+        : "This file has a signature, but MacSign can’t check it. The Verify screen says why.")
+        + " To sign it again, remove the signature on the Verify screen first.";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSelectable), nameof(RowOpacity), nameof(ShowAlteredPill),
+    [NotifyPropertyChangedFor(nameof(IsSelectable), nameof(RowOpacity), nameof(ShowProblemPill),
         nameof(ShowSignedPill), nameof(ShowUnsignedText), nameof(ShowCheckbox))]
     private bool _isSigned;
 
     [ObservableProperty] private bool _isSelected;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSelectable), nameof(ShowCheckbox), nameof(ShowAlteredPill),
+    [NotifyPropertyChangedFor(nameof(IsSelectable), nameof(ShowCheckbox), nameof(ShowProblemPill),
         nameof(ShowSpinner), nameof(ShowDoneCheck),
         nameof(ShowDonePill), nameof(ShowUnsignedText), nameof(ShowSigningText),
         nameof(ShowRemove))]
@@ -43,16 +51,16 @@ public partial class FileItemViewModel : ObservableObject
 
     /// <summary>Only unsigned, not-yet-run files can be checked.</summary>
     public bool IsSelectable => !IsSigned && RunState == FileRunState.None;
-    public double RowOpacity => IsSigned && !IsAltered ? 0.6 : 1.0;
+    public double RowOpacity => IsSigned && !HasProblem ? 0.6 : 1.0;
 
     // ── checkbox column content ──
     public bool ShowCheckbox => IsSelectable;
     public bool ShowSpinner => RunState == FileRunState.Signing;
-    public bool ShowDoneCheck => RunState == FileRunState.Done || (IsSigned && !IsAltered);
+    public bool ShowDoneCheck => RunState == FileRunState.Done || (IsSigned && !HasProblem);
 
     // ── status column content ──
-    public bool ShowSignedPill => IsSigned && !IsAltered && RunState == FileRunState.None;  // pre-existing
-    public bool ShowAlteredPill => IsSigned && IsAltered && RunState == FileRunState.None;
+    public bool ShowSignedPill => IsSigned && !HasProblem && RunState == FileRunState.None;  // pre-existing
+    public bool ShowProblemPill => IsSigned && HasProblem && RunState == FileRunState.None;
     public bool ShowDonePill => RunState == FileRunState.Done;                // "Signed now"
     public bool ShowSigningText => RunState == FileRunState.Signing;          // "Signing…"
     public bool ShowUnsignedText => !IsSigned && RunState == FileRunState.None;

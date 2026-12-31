@@ -27,4 +27,9 @@ internal interface ISignatureFormat
     /// or false (and the original bytes) if the file wasn't signed.
     /// </summary>
     bool TryRemoveSignature(byte[] fileBytes, out byte[] unsignedBytes);
+
+    /// <summary>For a signature that sits where a verifier may not expect it: the digest of
+    /// everything outside it. A match doesn't make the file valid (bytes hidden next to the
+    /// signature would go unseen), but it does mean we can't claim the file was changed.</summary>
+    byte[]? DigestOutsideMisplacedSignature(byte[] fileBytes) => null;
 }

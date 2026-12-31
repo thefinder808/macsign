@@ -98,10 +98,11 @@ namespace MacSign.Cli
             if (!result.Success)
                 return Fail(result.Error!);
 
-            int altered = result.Files.Count(x => x.Outcome == SignedFileOutcome.AlreadySignedButAltered);
-            if (altered > 0)
-                Console.Error.WriteLine($"warning: {altered} file(s) were changed after they were signed. " +
-                                        "Windows will reject their signatures; see above.");
+            int suspect = result.Files.Count(x => x.Outcome is
+                SignedFileOutcome.AlreadySignedButAltered or SignedFileOutcome.AlreadySignedButUnverifiable);
+            if (suspect > 0)
+                Console.Error.WriteLine($"warning: {suspect} file(s) already had a signature that is broken " +
+                                        "or can't be checked; see above.");
 
             // Name the account for a cloud credential. Same gap the GUI had: until now the
             // identity was only ever reported when a request failed, so a sign that went out as

@@ -30,7 +30,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an explanation; it used to be reported as signed.
 - A file that was changed after it was signed is no longer passed off as signed. Signing it on
   its own fails with an explanation, signing a folder warns, and the app marks it "Changed after
-  signing".
+  signing". The same goes for a signature that can't be checked.
 - Removing the signature from a PowerShell script restores the original bytes. Accented
   characters in scripts saved in an older Windows code page used to be damaged.
 

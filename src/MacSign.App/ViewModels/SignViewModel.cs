@@ -293,11 +293,7 @@ public partial class SignViewModel : ObservableObject
         // The "already signed" probe is a full verify (read + digest); scan off the UI thread
         // so a large file or a multi-file drop doesn't freeze the window.
         var scanned = await Task.Run(() => candidates
-            .Select(p =>
-            {
-                var (signed, altered) = _engine.ExistingSignature(p);
-                return new FileItemViewModel(p, signed, SafeSize(p), altered);
-            })
+            .Select(Scan)
             .ToList());
 
         foreach (var item in scanned)
@@ -307,6 +303,24 @@ public partial class SignViewModel : ObservableObject
         }
         if (SignState == SignState.Done) SignState = SignState.Idle;
         RaiseCounts();
+    }
+
+    private FileItemViewModel Scan(string path)
+    {
+        var (signed, problem) = _engine.ExistingSignature(path);
+        return new FileItemViewModel(path, signed, SafeSize(path), problem);
+    }
+
+    /// <summary>Re-read a listed file whose signature was removed elsewhere in the app, so it can
+    /// be signed again without taking it off the list first.</summary>
+    public async Task RefreshPathAsync(string path)
+    {
+        bool Same(FileItemViewModel f) => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase);
+        if (IsSigning || !Files.Any(Same)) return;
+        var fresh = await Task.Run(() => Scan(path));
+        if (IsSigning || Files.FirstOrDefault(Same) is not { } row) return;
+        Files[Files.IndexOf(row)] = fresh;
+        if (SignState == SignState.Done) SignState = SignState.Idle;
     }
 
     private static long SafeSize(string p)

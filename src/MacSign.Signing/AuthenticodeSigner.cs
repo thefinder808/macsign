@@ -141,20 +141,27 @@ public sealed class AuthenticodeSigner
 
                     if (ExistingSignatureGate.IsSigned(format, bytes, out var subject))
                     {
-                        bool altered = ExistingSignatureGate.IsAltered(format, bytes);
-                        log?.Report($"Skipping {Path.GetFileName(file)} — already signed ({subject ?? "unknown signer"}).");
-                        if (altered)
-                            log?.Report($"WARNING  {Path.GetFileName(file)} was changed after it was signed, so Windows " +
-                                        "will reject that signature. Remove the signature to sign the file again.");
-                        files.Add(new SignedFile(file,
-                            altered ? SignedFileOutcome.AlreadySignedButAltered : SignedFileOutcome.AlreadySigned, subject));
+                        var name = Path.GetFileName(file);
+                        var (outcome, reason) = ExistingSignatureGate.Judge(format, bytes);
+                        files.Add(new SignedFile(file, outcome, subject));
+                        log?.Report($"Skipping {name} — already signed ({subject ?? "unknown signer"}).");
+
+                        var problem = outcome switch
+                        {
+                            SignedFileOutcome.AlreadySignedButAltered =>
+                                $"{name} was changed after it was signed, so Windows will reject its signature. " +
+                                "Remove the signature, then sign the file again.",
+                            SignedFileOutcome.AlreadySignedButUnverifiable =>
+                                $"{name} already has a signature, but it can't be checked: {reason} " +
+                                "Remove the signature before signing the file again.",
+                            _ => null,
+                        };
                         // Asked for this one file, "success" would send a broken installer on its
                         // way. In a folder run it is somebody else's file: warn and carry on.
-                        if (altered && !options.SignAllSignableFiles)
-                            return SignResult.Fail(
-                                $"{Path.GetFileName(file)} already has a signature, but it was changed after it was " +
-                                "signed, so Windows will reject it. Remove the signature, then sign the file again.")
-                                with { Files = files };
+                        if (problem is not null && !options.SignAllSignableFiles)
+                            return SignResult.Fail(problem) with { Files = files };
+                        if (problem is not null)
+                            log?.Report("WARNING  " + problem);
                         continue;
                     }
 

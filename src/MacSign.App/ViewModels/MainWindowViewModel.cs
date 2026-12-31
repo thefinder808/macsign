@@ -60,6 +60,7 @@ public partial class MainWindowViewModel : ObservableObject
         // Keep the Sign toolbar subtitle live as files/selection change.
         Sign.StateChanged += () => OnPropertyChanged(nameof(ToolbarSubtitle));
         // Show "Verify another" only once a report exists.
+        Verify.SignatureRemoved += path => _ = Sign.RefreshPathAsync(path);
         Verify.ReportChanged += () => OnPropertyChanged(nameof(ShowVerifyAnother));
         // Completed runs flow into Activity (persisted).
         Sign.RunRecorded += Activity.Record;

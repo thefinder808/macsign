@@ -58,17 +58,17 @@ public sealed class FileOutcomeTests : IDisposable
         bytes[0x50] ^= 1;   // DOS stub: covered by the digest, not used by the parser
         File.WriteAllBytes(dll, bytes);
 
-        var log = new ListProgress();
-        var result = await SignAsync(dll, log: log);
+        var result = await SignAsync(dll);
 
         Assert.False(result.Success);   // asked for this one file, so this isn't a success
         Assert.Contains("changed after it was signed", result.Error);
         Assert.Equal(SignedFileOutcome.AlreadySignedButAltered, Assert.Single(result.Files).Outcome);
         Assert.True(SignatureVerifier.Verify(dll).Altered);
-        Assert.Contains(log.Messages, m => m.StartsWith("WARNING", StringComparison.Ordinal));
         Assert.Equal(bytes, File.ReadAllBytes(dll));
 
-        var folder = await SignAsync(dll, all: true);
+        var log = new ListProgress();
+        var folder = await SignAsync(dll, all: true, log);
+        Assert.Contains(log.Messages, m => m.StartsWith("WARNING", StringComparison.Ordinal));
         Assert.True(folder.Success, folder.Error);   // a folder run warns and carries on
         Assert.Equal(SignedFileOutcome.AlreadySignedButAltered, Assert.Single(folder.Files).Outcome);
     }
@@ -121,11 +121,33 @@ public sealed class FileOutcomeTests : IDisposable
 
         // The digest leaves the table out, so it can be read off a first draft.
         var draft = await SignedOver(new byte[32]);
-        File.WriteAllBytes(dll, await SignedOver(pe.ComputeDigest(draft)));
+        File.WriteAllBytes(dll, await SignedOver(((Formats.ISignatureFormat)pe).DigestOutsideMisplacedSignature(draft)!));
 
         Assert.False(Formats.Pe.PeLayout.Parse(File.ReadAllBytes(dll)).HasCertTable);
-        Assert.True(SignatureVerifier.Verify(dll).SignatureValid);
-        Assert.False(SignatureVerifier.Verify(dll).Altered);
+        var report = SignatureVerifier.Verify(dll);
+        Assert.False(report.Altered);
+        Assert.False(report.SignatureValid);   // nor vouched for
+        Assert.Equal(SignedFileOutcome.AlreadySigned, Assert.Single((await SignAsync(dll)).Files).Outcome);
+    }
+
+    [Fact]
+    public async Task Bytes_hidden_beside_a_signature_moved_into_the_image_are_never_valid()
+    {
+        var dll = FixturePe.CopyToTemp(_tmp.Path);
+        await SignAsync(dll);
+        var signed = File.ReadAllBytes(dll);
+        var layout = Formats.Pe.PeLayout.Parse(signed);
+        byte[] table = signed[layout.CertTableOffset..];
+        const int at = 0x200;   // the first section's raw data
+
+        byte[] forged = [.. signed[..at], .. table, .. new byte[64], .. signed[at..layout.CertTableOffset]];
+        BinaryPrimitives.WriteInt32LittleEndian(forged.AsSpan(layout.CertDirEntryOffset, 4), at);
+        BinaryPrimitives.WriteInt32LittleEndian(forged.AsSpan(layout.CertDirEntryOffset + 4, 4), table.Length + 64);
+        File.WriteAllBytes(dll, forged);
+
+        var report = SignatureVerifier.Verify(dll);
+        Assert.True(report.IsSigned);
+        Assert.False(report.SignatureValid);
     }
 
     [Fact]
@@ -203,10 +225,28 @@ public sealed class FileOutcomeTests : IDisposable
         Assert.True(report.IsSigned);
         Assert.False(report.SignatureValid);
         Assert.NotNull(report.Error);
+        var again = await SignAsync(script);
+        Assert.False(again.Success);
+        Assert.Equal(SignedFileOutcome.AlreadySignedButUnverifiable, Assert.Single(again.Files).Outcome);
 
         // Removing the signature still gives the original bytes back.
         Assert.True(SignatureRemover.Remove(script));
         Assert.Equal(original, File.ReadAllBytes(script));
+    }
+
+    [Theory]
+    [InlineData("# SIG # Begin signature block x\r\ncalc")]   // not quite the marker
+    [InlineData("# SIG # Begin signature block\r\ncalc")]
+    [InlineData("# SIG # Begin signature block\rcalc")]
+    public async Task A_command_behind_a_decoy_marker_is_never_valid(string decoy)
+    {
+        var script = Script("Write-Host hi\r\n"u8.ToArray());
+        await SignAsync(script);
+        File.WriteAllText(script, File.ReadAllText(script).Replace(
+            "\r\n# SIG # Begin", "\r\n" + decoy + "\r\n# SIG # Begin", StringComparison.Ordinal));
+
+        Assert.False(SignatureVerifier.Verify(script).SignatureValid);
+        Assert.False((await SignAsync(script)).Success);
     }
 
     [Theory]

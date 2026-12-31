@@ -72,8 +72,8 @@ public partial class VerifyViewModel : ObservableObject
     private string _currentPath = "";
     private CancellationTokenSource? _confirmCts;
 
-    /// <summary>True only for a signed Authenticode file with no verify error — the
-    /// only case where "Remove signature" applies.</summary>
+    /// <summary>True for any signed Authenticode file, including one whose signature
+    /// can't be checked — removing it is then the way forward.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RemoveSignatureCommand))]
     private bool _canRemove;
@@ -156,7 +156,7 @@ public partial class VerifyViewModel : ObservableObject
         ChainNote = r.ChainNote ?? "";
         HasChainNote = !string.IsNullOrWhiteSpace(ChainNote);
 
-        CanRemove = r.IsSigned && r.Error is null;
+        CanRemove = r.IsSigned;   // also when the signature can't be checked
 
         HasReport = true;
         ReportChanged?.Invoke();
@@ -200,9 +200,16 @@ public partial class VerifyViewModel : ObservableObject
         CancelConfirm();
         ConfirmRemove = false;
         var outcome = await Task.Run(() => _engine.Remove(_currentPath));
-        if (outcome.Removed) await VerifyPathAsync(_currentPath); // report flips to "Not signed"
+        if (outcome.Removed)
+        {
+            SignatureRemoved?.Invoke(_currentPath);
+            await VerifyPathAsync(_currentPath); // report flips to "Not signed"
+        }
         else RemoveError = outcome.Error ?? "Couldn't remove the signature.";
     }
+
+    /// <summary>Raised with the file's path once its signature is gone.</summary>
+    public event Action<string>? SignatureRemoved;
 
     private void ArmConfirmTimeout()
     {
