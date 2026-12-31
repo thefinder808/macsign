@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-31
+
 ### Added
 - `SignResult.Files` lists what happened to each file: signed, already signed, already signed
   but changed since, or failed. Apps built on the engine can now tell "signed by you" from
@@ -400,7 +402,8 @@ open-source licensing and project files and removes personal defaults from the U
 - Native macOS GUI (Avalonia): Sign / Verify / Profiles / Activity.
 - Tag-driven release CI that builds, signs, and notarizes the `arm64` + `x64` DMGs.
 
-[Unreleased]: https://github.com/thefinder808/macsign/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/thefinder808/macsign/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/thefinder808/macsign/releases/tag/v1.6.0
 [1.5.2]: https://github.com/thefinder808/macsign/releases/tag/v1.5.2
 [1.5.1]: https://github.com/thefinder808/macsign/releases/tag/v1.5.1
 [1.5.0]: https://github.com/thefinder808/macsign/releases/tag/v1.5.0
