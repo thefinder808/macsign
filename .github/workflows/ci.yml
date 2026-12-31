@@ -28,20 +28,6 @@ jobs:
       - name: Test
         run: dotnet test -c Release --no-build
 
-      - name: TEMPORARY - updater accepts the live release, Gatekeeper on and off
-        run: |
-          mkdir -p "$RUNNER_TEMP/rel"
-          curl -fsSL -o "$RUNNER_TEMP/rel/MacSign-1.5.2-osx-arm64.dmg" https://github.com/thefinder808/macsign/releases/download/v1.5.2/MacSign-1.5.2-osx-arm64.dmg
-          export MACSIGN_TEST_DMG="$RUNNER_TEMP/rel/MacSign-1.5.2-osx-arm64.dmg" MACSIGN_TEST_DMG_VERSION=1.5.2 DEVELOPER_DIR=/nonexistent
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/m" "$MACSIGN_TEST_DMG" >/dev/null
-          codesign --verify --strict --check-notarization --test-requirement "=notarized" "$RUNNER_TEMP/m/MacSign.app" && echo "APP FIRST: accepted" || echo "APP FIRST: refused"
-          hdiutil detach "$RUNNER_TEMP/m" >/dev/null
-          spctl --status || true
-          dotnet test tests/MacSign.App.Tests -c Release --no-build --filter VerifyAsync_accepts_a_genuine_release
-          sudo spctl --global-disable || true
-          spctl --status || true
-          dotnet test tests/MacSign.App.Tests -c Release --no-build --filter VerifyAsync_accepts_a_genuine_release
-
       - name: Sign fixtures (on macOS — proves the cross-platform claim)
         env:
           PFX_PW: macsign-ci-throwaway
